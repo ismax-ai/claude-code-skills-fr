@@ -26,6 +26,10 @@ MOTIFS = [
     r"[ée]crite? par (la|les) commandes? le",
     r"coupe faite par claude le",
     r"exemple fictif",
+    r"\bfictive?s?\b",
+    r"invent[ée]e? pour l'(illustration|exemple)",
+    r"pour l'illustration",
+    r"ajout[ée]e?s? pour l'exemple",
     r"(donn[ée]es|chiffres|noms?) fictifs?",
     r"(image|visuel|capture) d'illustration",
     r"à titre d'illustration",
@@ -63,7 +67,7 @@ def main() -> int:
 def self_test() -> int:
     p = "/x/docs/formation/chapitres/visuel/17.html"
     cas_refus = ["Interface recréée.", "Textes masqués", "relevé le 29/11/2026", "lue le 30/11",
-                 "écrit par la commande le 29/11", "Capturé le 2", "Un exemple fictif.", "coupe faite par Claude le 26/11"]
+                 "écrit par la commande le 29/11", "Capturé le 2", "Un exemple fictif.", "coupe faite par Claude le 26/11", "Exemple inventé pour l'illustration.", "bio de fleuriste fictive", "avec des boutons ajoutés pour l'exemple"]
     cas_ok = ["Ouvre ton lien dans une fenêtre privée.", "Tu le vois comme une inconnue.", "Le 14/12, l'offre se termine."]
     ok = True
     for c in cas_refus:
