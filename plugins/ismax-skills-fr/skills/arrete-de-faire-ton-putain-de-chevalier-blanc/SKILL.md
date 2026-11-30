@@ -1,6 +1,6 @@
 ---
 name: arrete-de-faire-ton-putain-de-chevalier-blanc
-description: Skill de relecture pour Claude Code. Il retire d'un texte destiné au public les phrases par lesquelles l'auteur se justifie, data ou explique la fabrication de ce qu'il montre (« interface recréée », « textes masqués », « relevé le… », « exemple fictif », « à titre d'illustration »). À utiliser avant d'écrire ou de publier une page web, une page de vente, une formation, une légende, un carrousel, une newsletter ou une story, et quand l'utilisateur dit « chevalier blanc », « on le sait », « les gens ne sont pas cons », « pourquoi tu te justifies ».
+description: Skill de relecture pour Claude Code. Il retire d'un texte destiné au public les phrases inutiles que Claude ajoute sous ses visuels pour expliquer, dater ou justifier ce qu'il montre (« interface recréée », « textes masqués », « relevé le… », « exemple fictif », « à titre d'illustration »). À utiliser avant d'écrire ou de publier une page web, une page de vente, une formation, une légende, un carrousel, une newsletter ou une story, et quand l'utilisateur dit « chevalier blanc », « on le sait », « les gens ne sont pas cons », « pourquoi tu te justifies ».
 ---
 
 # Arrête de faire ton putain de chevalier blanc
@@ -9,7 +9,7 @@ description: Skill de relecture pour Claude Code. Il retire d'un texte destiné 
 
 Ce skill est une règle de relecture pour Claude Code. Il s'applique aux textes destinés à être lus par le public : pages web, pages de vente, formations en ligne, légendes, carrousels, newsletters, stories.
 
-Il interdit une catégorie précise de phrases, appelées ici **phrases de chevalier blanc**. Une phrase de chevalier blanc accompagne un contenu montré au lecteur et sert à protéger son auteur plutôt qu'à informer le lecteur. Elle prend l'une des quatre formes suivantes :
+Il interdit une catégorie précise de phrases, appelées ici **phrases de chevalier blanc**. Une phrase de chevalier blanc accompagne un contenu montré au lecteur et ne lui apprend rien. Claude les écrit par excès d'explication. Elle prend l'une des quatre formes suivantes :
 
 1. **La mention de fabrication.** Elle dit comment l'image ou l'exemple a été produit. Exemples : « Interface recréée. », « Textes masqués. », « Capture du tableau de bord. », « Image d'illustration. », « Simulation. »
 2. **La date ou la source de lecture.** Elle dit quand et où une information a été relevée. Exemples : « Relevé le 29/11. », « Page d'aide lue le 29/11. », « Écrit par la commande le 26/11. »
@@ -18,11 +18,11 @@ Il interdit une catégorie précise de phrases, appelées ici **phrases de cheva
 
 ## Pourquoi ces phrases sont retirées
 
-Le lecteur ne les demande pas. Elles lui apprennent seulement que l'auteur craint d'être pris en défaut. Le lecteur y lit de la méfiance, et le texte perd en clarté et en crédibilité. Un lecteur sait qu'une interface montrée dans un cours est une démonstration ; le lui rappeler revient à le traiter comme s'il ne le savait pas.
+Le lecteur ne les demande pas et elles ne lui apprennent rien. Elles allongent le texte et le rendent moins clair. Un lecteur sait qu'une interface montrée dans un cours est une démonstration ; le lui rappeler revient à le traiter comme s'il ne le savait pas.
 
 ## Ce que fait le skill
 
-Avant d'écrire ou de modifier un texte public, Claude relit chaque légende et chaque phrase qui accompagne un visuel, et se pose une question : « Est-ce que je montre, ou est-ce que je me couvre ? » Si la phrase sert à se couvrir, elle est supprimée. Elle n'est pas reformulée.
+Avant d'écrire ou de modifier un texte public, Claude relit chaque légende et chaque phrase qui accompagne un visuel, et se pose une question : « Est-ce que cette phrase apprend quelque chose au lecteur ? » Si elle entre dans l'une des quatre formes, elle est supprimée. Elle n'est pas reformulée.
 
 ## Ce qui reste permis
 
