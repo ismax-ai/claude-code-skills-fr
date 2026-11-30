@@ -1,6 +1,6 @@
 # Skills Claude Code par Ismax
 
-Une bibliothèque francophone de skills Claude Code. 115 skills, open source.
+Une bibliothèque francophone de skills Claude Code. 116 skills, open source.
 
 ---
 
@@ -10,7 +10,7 @@ Un skill, c'est un fichier d'instructions qui donne de nouvelles capacités à C
 
 En gros : un skill = un expert spécialisé que tu appelles en une commande.
 
-Pas de code à écrire. Pas de configuration compliquée. Tu installes le plugin une fois, et les 115 skills sont là.
+Pas de code à écrire. Pas de configuration compliquée. Tu installes le plugin une fois, et les 116 skills sont là.
 
 ## Pourquoi cette bibliothèque
 
@@ -18,7 +18,7 @@ Claude Code est puissant de base. Mais il fait ce que tu lui demandes, exactemen
 
 Les skills corrigent ça. Chaque skill encode un processus complet : les étapes, les critères de qualité, les cas limites, les red flags à détecter. Du coup tu obtiens un résultat de niveau expert sans écrire un prompt de 200 lignes à chaque fois.
 
-Aujourd'hui il y a 115 skills : 15 que j'ai faits maison, et 100 que j'ai sélectionnés parmi les meilleurs projets open source de la communauté (licences MIT et Apache), traduits et adaptés en français. Chaque skill est testé en conditions réelles avant d'être publié ici.
+Aujourd'hui il y a 116 skills : 16 que j'ai faits maison, et 100 que j'ai sélectionnés parmi les meilleurs projets open source de la communauté (licences MIT et Apache), traduits et adaptés en français. Chaque skill est testé en conditions réelles avant d'être publié ici.
 
 ## Pour qui
 
@@ -41,7 +41,7 @@ Dans Claude Code, tape ces deux commandes :
 /plugin install ismax-skills-fr@ismax
 ```
 
-Les 115 skills s'installent d'un coup. Quand j'en ajoute de nouveaux, tu les récupères avec :
+Les 116 skills s'installent d'un coup. Quand j'en ajoute de nouveaux, tu les récupères avec :
 
 ```
 /plugin marketplace update ismax
@@ -61,9 +61,9 @@ et installe-les tous comme skills Claude Code.
 
 ---
 
-## Les 15 skills maison
+## Les 16 skills maison
 
-> Catalogue complet des 115 (avec covers et fiches) : https://claude-pour-les-debutants.fr/skills-claude-code-gratuits
+> Catalogue complet des 116 (avec covers et fiches) : https://claude-pour-les-debutants.fr/skills-claude-code-gratuits
 
 | # | Skill | Commande | En une phrase |
 |---|-------|----------|---------------|
@@ -82,6 +82,7 @@ et installe-les tous comme skills Claude Code.
 | 13 | **Anti-Bullshit** | `/anti-bullshit` | Détecte l'oversell, les fausses promesses, le marketing creux |
 | 14 | **Le Sceptique** | `/scepticisme` | Fait relire ton contenu par un inconnu méfiant. Score sur 100 |
 | 15 | **Fact-Check** | `/fact-check-claims` | Vérifie chaque affirmation contre les sources officielles en direct |
+| 16 | **Arrête de faire ton putain de chevalier blanc** | `/arrete-de-faire-ton-putain-de-chevalier-blanc` | Retire d'un texte public les phrases où l'auteur se justifie ou explique comment il a fabriqué ce qu'il montre |
 
 ---
 
@@ -112,6 +113,8 @@ Les skills qui rendent ton contenu clair, honnête et vérifié avant que tu le 
 **Le Sceptique** fait relire ton contenu par un inconnu méfiant qui ne te connaît pas et a déjà vu trop de promesses creuses. Il challenge chaque affirmation, met un score sur 100, et te liste ce qui manque pour qu'on te croie.
 
 **Fact-Check** vérifie chaque affirmation factuelle de ton contenu (chiffre, date, fonctionnalité, citation) contre les sources officielles en direct. Pour t'éviter de publier une info devenue fausse depuis ta date de formation.
+
+**Arrête de faire ton putain de chevalier blanc** est une règle de relecture pour les textes publics (page de vente, formation, légende, carrousel, newsletter, story). Avant de publier, Claude se demande pour chaque phrase qui accompagne un visuel : est-ce que je montre, ou est-ce que je me couvre ? Les phrases qui servent à protéger l'auteur sont supprimées. Un crochet facultatif, `chevalier_blanc.py`, refuse l'écriture d'un fichier qui en contient une.
 
 ### ✦ Création et production
 
@@ -196,7 +199,7 @@ En 10 secondes, tu sais que ton post va se faire descendre. Avant de le publier.
 
 ## Crédits
 
-7 skills sur 15 sont des traductions intégrales de projets open source. 8 sont des créations originales.
+7 skills sur 16 sont des traductions intégrales de projets open source. 9 sont des créations originales.
 
 Détails complets, auteurs originaux et sources dans [CREDITS.md](CREDITS.md).
 

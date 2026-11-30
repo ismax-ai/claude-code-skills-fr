@@ -1,6 +1,6 @@
 # Crédits
 
-7 skills sur 15 sont des forks de projets open source existants. Les versions ici sont des traductions completes et fideles en français. Les 8 autres sont des créations originales.
+7 skills sur 16 sont des forks de projets open source existants. Les versions ici sont des traductions completes et fideles en français. Les 9 autres sont des créations originales.
 
 ---
 
@@ -82,7 +82,7 @@
 
 ---
 
-## Les 8 originaux
+## Les 9 originaux
 
 Créations originales par [Ismax](https://github.com/ismax-ai) :
 
@@ -94,6 +94,7 @@ Créations originales par [Ismax](https://github.com/ismax-ai) :
 - **Anti-Bullshit** (`/anti-bullshit`)
 - **Le Sceptique** (`/scepticisme`)
 - **Fact-Check** (`/fact-check-claims`)
+- **Arrête de faire ton putain de chevalier blanc** (`/arrete-de-faire-ton-putain-de-chevalier-blanc`)
 
 ---
 
