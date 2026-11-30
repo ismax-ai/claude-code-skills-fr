@@ -18,7 +18,7 @@ Il interdit une catégorie précise de phrases, appelées ici **phrases de cheva
 
 ## Pourquoi ces phrases sont retirées
 
-Le lecteur ne les demande pas et elles ne lui apprennent rien. Elles allongent le texte et le rendent moins clair. Un lecteur sait qu'une interface montrée dans un cours est une démonstration ; le lui rappeler revient à le traiter comme s'il ne le savait pas.
+Le lecteur ne les demande pas et elles ne lui apprennent rien. Elles allongent le texte et le rendent moins clair. Reproduire l'interface d'un réseau social, d'une application ou d'une conversation pour enseigner est une pratique courante, et le lecteur le sait : il n'y a rien à signaler. Le lui rappeler revient à le traiter comme s'il ne le savait pas.
 
 ## Ce que fait le skill
 
