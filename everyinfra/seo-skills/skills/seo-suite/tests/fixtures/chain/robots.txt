@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://chain-fixture.test/sitemap.xml
