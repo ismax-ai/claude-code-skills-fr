@@ -1,0 +1,541 @@
+{
+  "common": {
+    "cancel": "Cancel",
+    "close": "Close",
+    "browse": "Browse…",
+    "nameLabel": "Name",
+    "projectDirLabel": "Project dir"
+  },
+  "settings": {
+    "title": "Settings",
+    "terminalFontSize": {
+      "label": "Terminal font size"
+    },
+    "timezone": {
+      "label": "Timezone",
+      "auto": "Auto ({{zone}})"
+    }
+  },
+  "startupError": {
+    "installing": "Installing agmsg…",
+    "installFailed": "Couldn't install agmsg: {{error}}",
+    "loginShellFailed": "Couldn't determine your login shell: {{error}}",
+    "loadTeamsFailed": "Couldn't load agmsg teams: {{error}}. Is agmsg installed at ~/.agents/skills/agmsg?",
+    "coreOutdated": "Your agmsg CLI is out of date ({{installed}} < {{pinned}}) and may not work correctly with this app.",
+    "versionUnknown": "unknown",
+    "updateNow": "Update now",
+    "updating": "Updating agmsg…",
+    "updateFailed": "Couldn't update agmsg: {{error}}",
+    "updateSucceeded": "Updated agmsg CLI to {{version}}.",
+    "dismiss": "Dismiss"
+  },
+  "sidebar": {
+    "logoAlt": "agmsg",
+    "collapse": "Collapse sidebar",
+    "expand": "Expand sidebar",
+    "newMenu": {
+      "trigger": "＋ New ▾",
+      "team": "Team…",
+      "agent": "Agent…"
+    },
+    "team": {
+      "title": "Team",
+      "new": "New team"
+    },
+    "title": "Agents",
+    "newAgent": "New agent",
+    "filter": {
+      "all": "all",
+      "none": "none"
+    },
+    "member": {
+      "held": "starting, {{count}} waiting",
+      "heldTitle": "Notices are held until the agent has finished starting up (at most 10 minutes)",
+      "checkboxTitle": "show in team room",
+      "titleRunning": "already running — click to focus",
+      "titleSpawn": "spawn in a PTY pane",
+      "noTypes": "—",
+      "emptyState": "No agents yet. Use the + button above to add one.",
+      "addonBadge": "add-on",
+      "titleAddon": "An add-on, not an agent. Manage it in Settings → Add-ons."
+    },
+    "user": {
+      "title": "app-user in {{team}}",
+      "none": "No app-user in this team",
+      "add": "Add"
+    }
+  },
+  "tabs": {
+    "roomLabel": "# team room",
+    "close": "×",
+    "newShell": "New shell tab",
+    "shellLabel": "Shell",
+    "newMenu": "New tab or pane"
+  },
+  "room": {
+    "loadingMore": "Loading more…",
+    "arrow": "→",
+    "emptyState": "No messages yet."
+  },
+  "pane": {
+    "deliveryTip": {
+      "agmsgd": "agmsgd delivers messages to this agent",
+      "native": "This CLI receives agmsg messages on its own",
+      "app": "The app types message notices into this terminal"
+    },
+    "closeTitle": "close pane",
+    "closeGlyph": "×",
+    "swapTitle": "Click, then click another pane in this tab to swap positions"
+  },
+  "chat": {
+    "title": "Chat",
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
+    "peer": {
+      "to": "→ {{to}}",
+      "from": "{{from}} →"
+    },
+    "emptyState": {
+      "withUser": "Your messages (as {{appUser}}) appear here.",
+      "noUser": "No app-user for this team. ",
+      "addOne": "Add one"
+    }
+  },
+  "composer": {
+    "asLabel": "as {{appUser}}",
+    "targetPlaceholder": "to…",
+    "messagePlaceholder": "message",
+    "sendButton": "send",
+    "noAppUser": "no app-user — add one to send/receive",
+    "sendFailedAlert": "send failed: {{error}}"
+  },
+  "modal": {
+    "leave": {
+      "title": "Remove {{name}}?",
+      "body": "This removes {{name}} from {{team}} and closes its pane if it's running. This can't be undone from here.",
+      "confirmLabel": "Leave"
+    },
+    "deleteTeam": {
+      "title": "Delete team '{{team}}'?",
+      "body": "This permanently deletes team '{{team}}': its configuration, roster, identity history, and per-agent runtime records. This cannot be undone. If it was connected to a remote, reconnecting later can bring it back.",
+      "confirmLabel": "Delete team",
+      "forceLabel": "Delete with members",
+      "purgeMessagesToo": "Also delete message history",
+      "membersRemainBody": "This team has {{count}} member(s). Remove them all from the team and delete it?"
+    },
+    "purgeMessages": {
+      "title": "Purge message history for team '{{team}}'?",
+      "body": "This permanently deletes all message history for team '{{team}}'; it cannot be restored.",
+      "confirmLabel": "Delete messages"
+    },
+    "newTeam": {
+      "titleFirstRun": "Welcome — create your first team",
+      "title": "New team",
+      "note": "Creates the team and adds you as its app-user (the bottom chat box owner).",
+      "teamNameLabel": "Team name",
+      "teamNamePlaceholder": "e.g. my-team",
+      "appUserLabel": "Your name (app-user)",
+      "create": "Create"
+    },
+    "appUser": {
+      "title": "Add app-user (you)",
+      "note": "The app-user is your identity in this team — the owner of the bottom chat box. One per team.",
+      "add": "Add"
+    },
+    "agent": {
+      "title": "Add agent",
+      "typeLabel": "Type",
+      "namePlaceholder": "e.g. alice",
+      "addAndSpawn": "Add & spawn"
+    },
+    "rename": {
+      "title": "Rename {{current}}",
+      "newNameLabel": "New name",
+      "confirmButton": "Rename",
+      "confirmButtonBusy": "Renaming…"
+    },
+    "confirm": {
+      "defaultLabel": "Confirm",
+      "workingLabel": "Working…"
+    },
+    "settings": {
+      "title": "Settings"
+    },
+    "closeWindow": {
+      "title": "Close this tab?",
+      "body": "This stops the agent(s) running here: {{names}}. This can't be undone.",
+      "confirmLabel": "Close tab"
+    },
+    "closePane": {
+      "title": "Close {{name}}?",
+      "body": "This stops {{name}}. This can't be undone.",
+      "confirmLabel": "Close pane"
+    }
+  },
+  "toast": {
+    "renameTeam": "Renamed team '{{from}}' to '{{to}}'.",
+    "deleteTeam": "Deleted team '{{team}}'.",
+    "deleteTeamForce": "Deleted team '{{team}}' (removed {{count}} member(s)).",
+    "noticeInjectFailed": "Could not type a message notice into an agent's terminal ({{reason}}). It is kept and will be tried again.",
+    "noticeWithoutReadySignal": "Delivered {{count}} message notice(s) to an agent that gave no ready signal.",
+    "purgeMessages": "Deleted messages for team '{{team}}'.",
+    "actionFailed": "Failed: {{reason}}"
+  },
+  "ctxMenu": {
+    "member": {
+      "spawnTo": "Spawn to ▸",
+      "spawnNewTab": "New tab",
+      "existingTabsDivider": "— existing tabs —",
+      "rename": "Rename…",
+      "leave": "Leave"
+    },
+    "team": {
+      "rename": "Rename…",
+      "delete": "Delete team…",
+      "deleteMessages": "Delete messages…"
+    },
+    "pane": {
+      "close": "Close",
+      "moveTo": "Move to ▸",
+      "moveNewTab": "New tab",
+      "noOtherTabs": "No other tabs",
+      "swapWith": "Swap with ▸",
+      "noOtherPanes": "No other panes in this tab"
+    },
+    "window": {
+      "rename": "Rename…",
+      "openShell": "Open shell",
+      "layout": "Layout ▸",
+      "layoutVertical": "Vertical",
+      "layoutHorizontal": "Horizontal",
+      "layoutTile": "Tile"
+    },
+    "room": {
+      "hide": "Hide Team Room"
+    },
+    "chat": {
+      "hide": "Hide User Chat"
+    }
+  },
+  "terminal": {
+    "processExited": "[process exited]",
+    "failedToStart": "Failed to start \"{{cmd}}\": {{error}}"
+  },
+  "language": {
+    "label": "Language"
+  },
+  "nativeMenu": {
+    "about": "About {{name}}",
+    "checkForUpdates": "Check for Updates…",
+    "hide": "Hide {{name}}",
+    "hideOthers": "Hide Others",
+    "showAll": "Show All",
+    "quit": "Quit {{name}}",
+    "editMenu": "Edit",
+    "undo": "Undo",
+    "redo": "Redo",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select All",
+    "viewMenu": "View",
+    "showTeamRoom": "Show Team Room",
+    "showUserChat": "Show User Chat",
+    "paneLayout": "Pane Layout",
+    "paneLayoutVertical": "Vertical",
+    "paneLayoutHorizontal": "Horizontal",
+    "paneLayoutTile": "Tile",
+    "zoomIn": "Zoom In",
+    "zoomOut": "Zoom Out",
+    "actualSize": "Actual Size",
+    "windowMenu": "Window",
+    "minimize": "Minimize",
+    "closeWindow": "Close Window"
+  },
+  "nativeDialog": {
+    "updateCheckFailed": "Update check failed: {{error}}",
+    "updateAvailableBody": "{{name}} {{version}} is available. Install and restart now?",
+    "updateAvailableTitle": "Update Available",
+    "installAndRestart": "Install & Restart",
+    "later": "Later",
+    "updateFailed": "Update failed: {{error}}",
+    "upToDate": "You're on the latest version.",
+    "noUpdatesTitle": "No Updates"
+  },
+  "stage": {
+    "emptyHint": "Click a member on the left to start an agent."
+  },
+  "addons": {
+    "tab": {
+      "general": "General",
+      "addons": "Add-ons"
+    },
+    "engineOff": "Add-ons are not available on this computer yet. A safety check did not pass with this system's web engine. Your other features are not affected.",
+    "engineReasons": "Reason: {{reasons}}",
+    "checking": "Checking…",
+    "checkAgain": "Check again",
+    "builtin": {
+      "title": "Built in",
+      "source": "built in"
+    },
+    "installed": {
+      "title": "Installed",
+      "empty": "No add-ons installed.",
+      "checkUpdates": "Check for updates",
+      "remove": "Remove",
+      "doneNotice": "Installed {{title}}. Open it from the + at the top of the panes.",
+      "updatedNotice": "Updated {{title}}.",
+      "openNow": "Open now"
+    },
+    "install": {
+      "placeholder": "e.g. fujibee/agmsg-addon-sample",
+      "button": "Install…",
+      "later": "Installing from GitHub isn't available in this build yet.",
+      "heading": "Install from GitHub",
+      "help": "Type the repository of an agmsg add-on: owner/repo, or owner/repo@tag for a fixed version."
+    },
+    "openRequests": {
+      "off": "Off",
+      "copy": "Copy instructions for agents",
+      "copied": "Copied.",
+      "copyFailed": "Could not copy.",
+      "title": "Requests from agents",
+      "explain": "Let agents in your teams ask the app to open a pane, for example a diff of their work. A bar shows the request; nothing opens until you click Open.",
+      "on": "On",
+      "copyHelp": "Agents need to know the request format. Copy it for the team you are in and paste it to that team's agents once; the text names this team and its app user.",
+      "seatText": "This is not a shell command. `agmsg-app open ...` is the text of a request: send it as an agmsg message to {{appUser}} in team {{team}}. The app shows it to the user as a request bar; the user has to click Open, nothing opens by itself.\nThe message body is exactly this one line, not quoted, not in a code block, with nothing else in it:\nagmsg-app open <addon-id> <pane> [path=<absolute path>]\nSend it with the agmsg send script (where it says <your seat name>, put your own seat name in this team):\n{{command}}\nIf your shell is not bash (PowerShell on Windows), run it as bash -lc with the whole command quoted, as the agmsg instructions say.\nBuilt-in panes: builtin:fileview fileview, builtin:diffview diffview.",
+      "copyNoTeam": "Choose a team first. The text names the team and its app user, so it is copied per team.",
+      "copyNoAppUser": "This team has no app user, so agents have nobody to send the request to. Copy it from a team that has one.",
+      "copyNoScripts": "Could not find the agmsg scripts folder this app uses, so there is no send command to copy."
+    },
+    "developer": {
+      "title": "Developer",
+      "loadFromFolder": "Load from folder…",
+      "loaded": "Developer add-ons",
+      "none": "No developer add-ons loaded.",
+      "reload": "Reload from folder",
+      "remove": "Remove",
+      "explain": "Building your own add-on? Load it from a folder on this computer. It is not installed: it runs from the folder, and Reload picks up your edits."
+    },
+    "permission": {
+      "none": "Runs with no permissions",
+      "messagesRead": "Read messages of a team you choose",
+      "filesRead": "Read files in a folder you choose",
+      "gitRead": "Read git history and changes in that folder",
+      "network": "Connect to {{hosts}}",
+      "networkAny": "Connect to any site on the internet",
+      "teamJoin": "Join the team you choose as a member",
+      "messagesSend": "Send messages to members of that team",
+      "agentsSpawn": "Start agents in that team"
+    },
+    "grant": {
+      "messages": "Reads messages: {{scope}}",
+      "files": "Reads files: {{scope}}",
+      "remembered": "(remembered)",
+      "revoke": "Revoke",
+      "join": "Member of team: {{scope}}",
+      "send": "Sends messages: {{scope}}",
+      "spawn": "Starts agents: {{scope}}"
+    },
+    "card": {
+      "grantAria": "Permission request",
+      "messagesWant": "{{title}} wants to read messages of team {{team}}.",
+      "filesWant": "{{title}} wants to read {{path}} (folder, {{count}} files).",
+      "filesWantOne": "{{title}} wants to read {{path}}.",
+      "allow": "Allow",
+      "allowOnce": "Allow once",
+      "allowAlways": "Always for this folder",
+      "notNow": "Not now",
+      "denied": "{{path}} is on agmsg's list of protected locations (keys, credentials, browser data). Add-ons can't read it.",
+      "chooseAnother": "Choose another…",
+      "allowAlwaysLater": "Not available yet",
+      "can": "Can",
+      "allowed": "Allowed",
+      "nothingYet": "nothing yet",
+      "installedOn": "installed {{date}}",
+      "powersWant": "{{title}} wants to act in team {{team}}:"
+    },
+    "installError": {
+      "repo_not_found": "Couldn't find github.com/{{owner}}/{{repo}}. Check the name. Private repositories aren't supported yet.",
+      "ref_not_found": "{{repo}} has no branch, tag or commit named {{ref}}.",
+      "no_app_panes": "{{repo}} has no app add-on (no app-panes/ folder). If it is an agmsg CLI plugin, it is installed from the CLI, not here.",
+      "conf_invalid": "app-panes/{{pane}}/addon.conf line {{line}}: {{problem}}.",
+      "entry_missing": "app-panes/{{pane}}/web/{{entry}} is missing. Add-ons must commit their built web/ folder.",
+      "min_app": "Needs agmsg app {{minApp}} or newer; this is {{appVersion}}.",
+      "protocol_unknown": "Made for a newer app (protocol {{protocol}}). Update the app to use it.",
+      "too_large": "Too large to install: {{measured}} (limit {{limit}}). Largest file: {{largest}}.",
+      "unsafe_entry": {
+        "symlink": "Refused: the repository contains a symbolic link at {{path}}. Add-ons may contain only plain files.",
+        "hardlink": "Refused: the repository contains a hard link at {{path}}. Add-ons may contain only plain files.",
+        "outside_path": "Refused: the repository contains a path outside the folder at {{path}}. Add-ons may contain only plain files.",
+        "reserved_name": "Refused: the repository contains a reserved file name at {{path}}. Add-ons may contain only plain files."
+      },
+      "github_error": "GitHub didn't answer: {{status}}. Try again.",
+      "rate_limited": "GitHub limits unauthenticated downloads; try again after {{time}}.",
+      "already_installed": "Already installed ({{sha}}).",
+      "message": "{{message}}"
+    },
+    "pane": {
+      "reload": "Reload",
+      "askedBy": "asked by {{agent}}",
+      "blocked": "blocked: {{what}}",
+      "dev": "DEV · {{folder}}",
+      "networkChip": "network: {{hosts}}",
+      "networkAnyChip": "network: any site",
+      "framePlaceholder": "Add-on frame",
+      "opening": "Opening {{title}}…",
+      "loading": "Loading {{title}}…"
+    },
+    "failure": {
+      "digest_mismatch": "{{title}} can't open: its files are incomplete or were changed after install.",
+      "load_timeout": "{{title}} didn't finish loading.",
+      "path_missing": "{{path}} no longer exists.",
+      "revoked": "Not reading {{scope}}.",
+      "action": {
+        "reinstall": "Reinstall",
+        "remove": "Remove",
+        "reload": "Reload",
+        "chooseAnother": "Choose another…",
+        "allowAgain": "Allow again"
+      },
+      "init_too_large": "{{title}} was given more than it can take at once (the starting data is too large).",
+      "open_failed": "{{title}} can't open: {{message}}"
+    },
+    "confirm": {
+      "installTitle": "Install {{title}}?",
+      "updateTitle": "Update {{title}}?",
+      "fromTo": "{{from}} → {{to}}",
+      "details": "Details",
+      "fullSha": "Commit: {{sha}}",
+      "archive": "Archive SHA-256: {{hash}}",
+      "canTitle": "This add-on can",
+      "new": "New:",
+      "sends": "It can send what it reads to {{hosts}}.",
+      "sendsAny": "It can send what it reads to any site on the internet.",
+      "never": "Run programs, use the app's controls, or read anything you have not chosen.",
+      "noReview": "agmsg does not review or sign add-ons. Install only from people you trust.",
+      "asksAgain": "This update changes what the add-on can do. Permissions it had for the changed items will be asked again.",
+      "install": "Install",
+      "update": "Update",
+      "changesTitle": "What changes, pane by pane:",
+      "paneAdds": "{{pane}} gains: {{perms}}",
+      "paneWider": "{{pane}} can reach more sites",
+      "paneCombined": "{{pane}} can now send what it reads over the network",
+      "paneAsksAgain": "{{pane}} will ask for its folder or team access again",
+      "paneRemoved": "{{pane}} is removed (its saved access is dropped)",
+      "neverTitle": "What the add-on itself cannot do",
+      "source_one": "from {{repo}} · {{sha}} · adds {{count}} pane",
+      "source_other": "from {{repo}} · {{sha}} · adds {{count}} panes",
+      "sourceUpdate_one": "from {{repo}} · {{from}} → {{to}} · {{count}} pane",
+      "sourceUpdate_other": "from {{repo}} · {{from}} → {{to}} · {{count}} panes",
+      "panes": "Adds: {{names}}",
+      "agentsTitle": "Agents it talks to or starts",
+      "agentsBody": "They work with their own permissions. They do not get this add-on's limits: they can write and delete files, read other folders and use the network, as far as their own settings allow.",
+      "agentsMode": "Agents it starts use this permission mode: the agmsg default, or your spawn_options.yaml setting for that CLI.",
+      "agentsFolder": "Their working folder is ~/agmsg-agents/<name>, or a folder inside one you gave this add-on."
+    },
+    "remove": {
+      "title": "Remove {{title}}?",
+      "body": "Closes its {{count}} open panes, deletes its files, and forgets every permission you gave it.",
+      "confirm": "Remove"
+    },
+    "fetch": {
+      "resolving": "Resolving the commit…",
+      "resolved": "Commit {{sha}}",
+      "downloading": "Downloading {{done}} MB of {{total}} MB…",
+      "checking": "Checking files: {{files}} files, {{size}} MB",
+      "downloadingPlain": "Downloading…",
+      "checkingPlain": "Checking the files…"
+    },
+    "request": {
+      "wants": "{{agent}} in {{team}} wants to open {{target}}{{args}}",
+      "base": "base {{base}}",
+      "open": "Open",
+      "dismiss": "Dismiss",
+      "install": "Install…",
+      "many": "{{count}} open requests ▾",
+      "status": {
+        "open": "",
+        "not_installed": "{{pane}} is not installed.",
+        "not_found_here": "Not found here.",
+        "args_not_allowed": "Malformed for this pane.",
+        "unavailable": "{{pane}} cannot be opened right now.",
+        "denied_path": "That location is protected."
+      },
+      "note": {
+        "malformed": "Malformed open request ({{reason}}{{detail}})."
+      },
+      "notes": "{{count}} notes ▾",
+      "reason": {
+        "missing_pane": "the add-on or pane name is missing",
+        "bad_addon": "the add-on name is not valid",
+        "bad_pane": "the pane name is not valid",
+        "bad_option": "only path=<absolute path> may follow the pane name",
+        "bad_path": "the path must be an absolute path",
+        "bad_message_id": "the message id cannot be recorded",
+        "unreadable": "the request could not be read"
+      },
+      "readFailed": "Open requests could not be read: {{message}}",
+      "actionFailed": "The request could not be handled: {{message}}",
+      "truncated": "Older requests are not shown.",
+      "notice": {
+        "no_app_user": "This team has no app-user, so it cannot receive open requests.",
+        "several_app_users": "This team has more than one app-user, so requests are not shown."
+      },
+      "close": "Close"
+    },
+    "menu": {
+      "fileViewEntry": "File view…",
+      "diffViewEntry": "Diff view…",
+      "fileView": "File view",
+      "diffView": "Diff view",
+      "addonPane": "Add-on pane ▸ {{title}}",
+      "install": "Install add-ons…"
+    },
+    "listFailed": "Couldn't read the add-on list: {{message}}",
+    "listRetry": "Try again",
+    "grantsFailed": "Couldn't read what you allowed: {{message}}",
+    "env": {
+      "found": "This folder has a .env file.",
+      "foundNetwork": "This folder has a .env file. This add-on uses the network, so it can't read it."
+    },
+    "intro": "Add-ons add panes to the app. They can only read what you allow, and you can take it back here.",
+    "group": {
+      "problems_one": "{{count}} problem",
+      "problems_other": "{{count}} problems"
+    },
+    "agents": {
+      "title": "Members and agents from add-ons",
+      "refresh": "Refresh",
+      "none": "No add-on has joined a team or started an agent.",
+      "kind": {
+        "member": "member",
+        "agent": "agent"
+      },
+      "state": {
+        "claimed": "joining",
+        "joined": "joined",
+        "opening": "starting",
+        "running": "running",
+        "failed": "failed",
+        "orphaned": "may still be running",
+        "unknown": "may have started"
+      },
+      "pid": "pid {{pid}}",
+      "orphanedHelp": "It kept running after the app stopped. agmsg will not start another copy until you choose.",
+      "unknownHelp": "The app stopped while starting it, so it is not known whether it is running. agmsg will not start another copy until you choose.",
+      "openNew": "Open new",
+      "leave": "Leave it",
+      "open": "Open"
+    },
+    "trust": {
+      "label": "Trust ~/agmsg-agents in Claude Code so the agents it starts don't stop at \"Do you trust this folder?\"",
+      "note": "This writes one setting to Claude Code's config: the trust flag for that folder. Nothing else in it changes.",
+      "trusted": "~/agmsg-agents is already trusted in Claude Code.",
+      "notFound": "Claude Code's config was not found, so nothing can be set. The agents may stop at \"Do you trust this folder?\"; press Enter in their pane.",
+      "readFailed": "Could not read Claude Code's config: {{error}} The agents may stop at \"Do you trust this folder?\"; press Enter in their pane.",
+      "failed": "Could not trust ~/agmsg-agents: {{error}}"
+    }
+  }
+}

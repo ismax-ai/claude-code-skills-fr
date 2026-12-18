@@ -1,0 +1,1764 @@
+name: tests
+
+# Run the full Bats suite on PRs targeting main or any `integration/**` branch,
+# and on pushes to either. The push leg on integration branches is what tests
+# the MERGED shape: a PR is only ever tested as "my head against the base I was
+# opened on", so with several PRs collecting on one integration branch, the
+# state that is actually dogfooded -- all of them together at the tip -- is a
+# tree no PR run ever saw.
+#
+# The filter is a pattern rather than a list of branch
+# names because a list goes quiet exactly when a new integration branch
+# appears: a PR onto an unlisted base has no required checks, so GitHub reports
+# `mergeStateStatus: CLEAN` -- "nothing to check", not "everything checked" --
+# and the PR's summary status alone cannot tell those apart (measured
+# 2026-08-31). The detail views can: `gh pr checks`, `gh run list` and the
+# Checks tab all show zero runs. That is why the merge gate reads a run whose
+# headSha matches the head being merged, and never the PR's status. The suite is
+# fast (~2 min) and this repo is public, so GitHub-hosted runners are free —
+# running everything every time is simpler and safer than selectively running
+# "only the changed tests", which would miss regressions in shared libs
+# (lib/*.sh) that fan out across many scripts.
+#
+# Docs-only skip (without the paths-ignore trap):
+# `bats (ubuntu-latest)` and `bats (macos-latest)` are REQUIRED status checks
+# on main. A naive `paths-ignore` would mean those checks never report on a
+# docs-only PR, leaving it stuck "pending" forever and unmergeable. So instead
+# the `bats` jobs ALWAYS run and ALWAYS complete green — a `changes` job
+# decides whether the diff is docs-only, and only the heavy steps (install +
+# run) are skipped when it is. The required context is therefore always
+# reported; on docs-only PRs it just reports green in seconds without running
+# the suite.
+#
+# What counts as "docs-only" (= safe to skip the bash suite): the docs tree
+# (`docs/**`), the marketing site (`site/**` — a standalone Astro app with no
+# bearing on the bash suite), the desktop app (`app/**` — Rust/TS the bats
+# suite never reads; it gets its own `app typecheck` job below instead),
+# `llms.txt` / `llms-full.txt`, and the top-level prose docs (README,
+# CHANGELOG, etc). SKILL.md is deliberately EXCLUDED — the suite asserts on it
+# (tests/test_install.bats checks it has no unsubstituted placeholder). A diff
+# of only prose plus files bats reads by name (SKILL.md, the per-type
+# templates, README.md/README.ja.md, the driver READMEs) runs just the bats
+# files that name them -- the skill test set, derived by grep in the `changes`
+# job -- and the Windows legs whose targets are in it. Anything not on either
+# list runs the suite.
+#
+# `docs_only` only decides the bats suite. `age-v1-contract` and
+# `storage-jsonl` are additional, narrower jobs (crypto vectors / the jsonl
+# storage driver) that used to gate on the same flag, so anything that turned
+# `docs_only` false forced both of them to run in full regardless of whether
+# the diff had anything to do with either -- concretely, a
+# `docs/remote-setup*.md`-only diff (which must flip docs_only so the suite
+# that reads it still runs, see below) also ran a ~5-minute age-v1 job and two
+# ~1-minute jsonl jobs that never touch that file (#706). `contracts_needed`
+# is `docs_only`'s negation for most paths, but for `tests/test_remote*.bats`
+# specifically it is a membership check against a DERIVED read-set (the
+# explicit entry points age-v1-contract/storage-jsonl invoke, plus whichever
+# bats files currently `grep -rl 'skip_if_no_age'`) rather than "the glob
+# matched, so true". A hand exception for the one file that first exposed
+# this (`tests/test_remote_setup_doc.bats`) fixed that one file and left four
+# more real files the same glob sweeps in without reading either contract
+# (`test_remote_forget`/`test_remote_status_liveness`/`test_remote_sync`/
+# `test_remote_sync_engine`) — see the classifier below for the derivation
+# itself.
+
+on:
+  # The full suite, daily on main at 12:00 UTC (04:00 PST / 05:00 PDT), as
+  # well as on the release pull request. A red daily run opens or updates an
+  # issue (the notify-daily-red job at the end).
+  schedule:
+    - cron: '0 12 * * *'
+  # A push to main runs nothing: the pull request already passed its checks
+  # before the merge, and the daily run above covers what the merge may break
+  # on main. Nothing reads a main-push run (#1304, below). A push to an
+  # integration branch still runs the fast checks.
+  push:
+    branches: ['integration/**']
+  pull_request:
+    branches: [main, 'integration/**']
+    # Default types are [opened, synchronize, reopened]; closed is added on
+    # top of that default, not instead of it (#1304). A merged/closed PR
+    # keeps its now-pointless in-flight run alive today -- it holds a macOS
+    # slot until it finishes on its own, since nothing re-triggers the
+    # concurrency group once the PR itself stops changing. Adding `closed`
+    # gives that PR one more, near-instant run in the SAME concurrency group
+    # (`pr-<number>`, see the concurrency block below): the group's existing
+    # cancel-in-progress then cancels the still-running run for this PR the
+    # moment this new one starts, exactly the way a new push already cancels
+    # the push before it -- this just adds one more event that can do that
+    # cancelling. See the `changes` job below for why the closed-triggered
+    # run itself does no real work.
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+
+# A PR run whose head has moved is dead weight: its verdict can be used for
+# nothing, and it keeps holding the runner slots -- four macOS shards per run,
+# and the account runs at most five macOS jobs at once (measured 2026-08-21:
+# 35 runs that day, 140 macOS jobs, queue waits of 0-50 min, one PR's shard
+# waiting 50 min behind runs whose heads had already been replaced). So a new
+# run for the same PR cancels the one before it. The same reasoning applies to
+# an integration branch, which is only ever dogfooded at its tip.
+#
+# A push to main used to be the one case that was never cancelled -- its group
+# was its own run id -- on the theory that a release reads the run for the
+# commit it ships, and a main run that another main run cancelled would leave
+# that commit with no verdict at all (#848). That theory does not survive
+# checking the actual release path (#1304): cutting a release tags whatever is
+# CURRENTLY at the tip of main right after merging the release PR (see
+# RELEASING.md), and neither release.yml nor cut-release.sh look up a tests.yml
+# run by run id or SHA -- release.yml is self-contained (its own checkout,
+# verify, publish) and is triggered by a TAG push, a different event tests.yml
+# does not even listen for. Branch protection's required checks (`bats`, `bats
+# (windows-latest, install helpers)`) are satisfied on the PR's own head-SHA
+# run before merge is even allowed -- a main-push run has never gated a merge.
+# So nothing anywhere reads an intermediate main commit's own run once a newer
+# commit has landed on top of it; the newer run's tree already contains
+# whatever the intermediate commit changed, so it verifies that too. Without
+# cancellation this pattern showed up for real on 2026-09-22: three main-push
+# runs queued back to back, the two older ones already superseded by a newer
+# commit before they'd even started their macOS jobs, each still holding
+# scarce macOS slots until it finished on its own.
+#
+# So push to main now groups the same way push to an integration branch
+# already did: by ref, cancelled on a newer push. The `pull_request` case
+# ALSO now fires on `closed` (merged or just closed, #1304), which is what
+# finally cancels the in-flight run for a PR that gets merged/closed without a
+# further push -- until this, that run had no way to be superseded and just
+# ran to completion on its own, burning a macOS slot for a PR that was already
+# resolved. This is safe against the hazard that matters here -- cancelling a
+# run whose result some OTHER run still needs -- for two reasons specific to
+# this group: (1) the group key is `pr-<number>`, so a closed event for PR N
+# can only ever cancel something already in PR N's own group; it can never
+# reach a different PR's group or a push group. (2) `closed` only fires once
+# PR N itself is already merged or abandoned, i.e. after whatever gated on PR
+# N's own checks has already been decided -- there is nothing left downstream
+# that still needs the in-flight run's verdict once its own PR has closed.
+concurrency:
+  # Two cases now, and they want the same thing.
+  #
+  #   pull_request -- group by PR. A head that has moved makes the run
+  #                   worthless, so cancel the one before it.
+  #   push         -- group by ref (main and integration/** alike, the only
+  #                   two `on.push.branches` this workflow listens for). A
+  #                   branch is only ever dogfooded/released at its tip, so an
+  #                   older push's run is worthless the moment a newer one
+  #                   lands -- see the header above for why that now also
+  #                   holds for main. Without this, several pushes in a row
+  #                   queue that many full suites competing for the same five
+  #                   macOS slots (the header above measured exactly this
+  #                   happening on main on 2026-09-22, and #933 measured the
+  #                   same shape on integration branches earlier), and all but
+  #                   the last verdict are about a tip that no longer exists
+  #                   by the time they land.
+  group: >-
+    tests-${{ github.event_name == 'pull_request'
+    && format('pr-{0}', github.event.pull_request.number)
+    || format('push-{0}', github.ref) }}
+  cancel-in-progress: true
+
+env:
+  # Number of parallel bats shards per OS. The matrix and the shard helper must
+  # stay in lockstep; the stable summary job below verifies that they do.
+  #
+  # 4 -> 5 (#1107). The suite outgrew a 4-shard partition and a 4-shard macOS
+  # leg was reaching the 30-min cap while still passing tests (a slow shard,
+  # not a hang). Five, not six, because the account runs at most FIVE macOS
+  # jobs at once (the concurrency header): a sixth would queue behind the
+  # other five of its own run, inflating the wall clock past what a lighter
+  # shard buys.
+  #
+  # 5 -> 6 (2026-11-03). Re-measured, the suite's macOS total is about 6900 s
+  # of slow-runner time: about 1380 s per shard at 5, and a real 5-shard run
+  # on that partition (41594877205) had a 1527 s shard -- under the cap, but
+  # with little margin. At 6 the plan is about 1150 s per shard. The sixth
+  # macOS bats job still waits for a slot, but the other macOS job in a run
+  # (the jsonl storage contract) takes about 2 minutes, so the wait is short
+  # and the run as a whole finishes sooner than at 5 when it is the only run
+  # holding macOS slots.
+  #
+  # shard-tests.sh weights every file (pinned or not) by its own real measured
+  # macOS seconds from .github/scripts/bats-file-seconds.tsv (#1243) rather
+  # than @test count or a count-equivalent fit -- count was never more than a
+  # loose proxy for a file's real cost, and two prior fits against it (#847,
+  # then a #1243 predecessor that excluded pinned shards outright) each
+  # eventually drifted or traded balance away as the suite grew. Re-measure
+  # that table (its own header says how) when the suite's shape has moved
+  # enough that tests/test_ci_sharding.bats's balance-ratio assertion goes
+  # red, the same way #1107 itself was tracked: a constant sized against an
+  # older system stays right only as long as the system does.
+  # Per-OS shard totals live in the bats-shard matrix (`total`) and, for the
+  # coverage check, in SHARD_TOTALS on the `bats` job: Linux splits finer than
+  # macOS because GitHub runs at most 5 macOS jobs at a time (see there).
+  # The Windows legs' sqlite3, pinned three ways (#824).
+  #
+  # This comment used to end "one trip to chocolatey, which is the only time
+  # the community feed is asked at all". There is no feed any more: the binary
+  # comes from one sqlite.org URL, and the hash is what makes the pin mean
+  # something rather than the version string alone.
+  #
+  # Bumping a release means changing all four together — YEAR and BUILD form
+  # the URL, VERSION is what `sqlite3 --version` will report, and SHA256 is the
+  # measured digest of that exact zip. A stale SHA256 fails the download step
+  # loudly, which is the intended way to find out one of them was missed.
+  WINDOWS_SQLITE_VERSION: '3.53.4'
+  WINDOWS_SQLITE_YEAR: '2026'
+  WINDOWS_SQLITE_BUILD: '3530400'
+  WINDOWS_SQLITE_SHA256: 'f46ee2475de4cbe287e6e5f7d43c838796b14e7379cd216bdbb28d391429f9fc'
+
+jobs:
+  # Cheap gate: decides what this run runs. A push runs only the fast checks;
+  # the release pull request and the daily run on main run everything; an
+  # ordinary pull request runs what its changed files reach (see the detect
+  # step below).
+  changes:
+    name: detect docs-only
+    runs-on: ubuntu-latest
+    # Read access to the Actions API for the incremental-run lookup below.
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+      app_changed: ${{ steps.detect.outputs.app_changed }}
+      server_changed: ${{ steps.detect.outputs.server_changed }}
+      sync_changed: ${{ steps.detect.outputs.sync_changed }}
+      contracts_needed: ${{ steps.detect.outputs.contracts_needed }}
+      skill_only: ${{ steps.detect.outputs.skill_only }}
+      # true on the release pull request and the daily run: everything runs,
+      # macOS shards included.
+      full: ${{ steps.detect.outputs.full }}
+      # "|leg|leg|" — the Windows legs with nothing to run; they report from an
+      # ubuntu runner instead of waiting for a Windows one.
+      windows_idle_legs: ${{ steps.detect.outputs.windows_idle_legs }}
+      # Comma-separated tests/*.bats files this run does not need to run (empty:
+      # run everything). From the pull request's diff; empty on a full run.
+      bats_skip: ${{ steps.detect.outputs.bats_skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # need base + head history to diff the PR range
+      - id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Where the full suite runs: once, on the release pull request.
+          # A push (main, integration) runs only the fast checks; an ordinary
+          # pull request runs the fast checks plus the tests its changed files
+          # reach. A red full run on the release pull request is traced back
+          # to the pull request that caused it and fixed there.
+          if [ "$EVENT" = "schedule" ]; then
+            echo "Daily run — running the full suite."
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "app_changed=true" >> "$GITHUB_OUTPUT"
+            echo "server_changed=true" >> "$GITHUB_OUTPUT"
+            echo "sync_changed=true" >> "$GITHUB_OUTPUT"
+            echo "contracts_needed=true" >> "$GITHUB_OUTPUT"
+            echo "skill_only=false" >> "$GITHUB_OUTPUT"
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "Event is '$EVENT' (not pull_request) — the full suite runs on the release pull request and daily, not here; skipping it."
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "app_changed=false" >> "$GITHUB_OUTPUT"
+            echo "server_changed=false" >> "$GITHUB_OUTPUT"
+            echo "sync_changed=false" >> "$GITHUB_OUTPUT"
+            echo "contracts_needed=false" >> "$GITHUB_OUTPUT"
+            echo "skill_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$ACTION" = "closed" ]; then
+            # This run's only job is to exist in this PR's concurrency group
+            # (`pr-<number>`) so cancel-in-progress cancels whatever was still
+            # running for this PR when it closed/merged (#1304, see the
+            # concurrency block's own comment for why that's safe). Every
+            # heavy job below carries its own `github.event.action != 'closed'`
+            # job-level `if:`, so on this event they are skipped ENTIRELY (no
+            # runner claimed at all) rather than merely skipping their steps
+            # the way a docs-only diff does -- a docs-only diff still needs
+            # each required job to start and report green, but a closed PR
+            # does not, so there is nothing here for these outputs to gate
+            # once that job-level condition already stopped the job. They are
+            # still set to their safe values below only as a defensive
+            # fallback, in case a future job reads them without also adding
+            # its own closed check.
+            echo "PR closed (merge or close, head may already be gone) — skipping the suite; this run exists only to cancel its own PR's prior in-flight run."
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "app_changed=false" >> "$GITHUB_OUTPUT"
+            echo "server_changed=false" >> "$GITHUB_OUTPUT"
+            echo "sync_changed=false" >> "$GITHUB_OUTPUT"
+            echo "contracts_needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The release pull request: what cut-release.sh opens, a
+          # release/<tag> branch or a "release: <version>" title (a release
+          # cut from an integration branch keeps that branch's name). It runs
+          # everything, with no per-file selection or incremental base.
+          case "$PR_HEAD_REF" in release/*) is_release=true ;; *) is_release=false ;; esac
+          case "$PR_TITLE" in "release: "*) is_release=true ;; esac
+          if [ "$is_release" = true ]; then
+            echo "Release pull request ($PR_HEAD_REF) — running the full suite."
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "app_changed=true" >> "$GITHUB_OUTPUT"
+            echo "server_changed=true" >> "$GITHUB_OUTPUT"
+            echo "sync_changed=true" >> "$GITHUB_OUTPUT"
+            echo "contracts_needed=true" >> "$GITHUB_OUTPUT"
+            echo "skill_only=false" >> "$GITHUB_OUTPUT"
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            echo "bats_skip=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+          # Incremental run on a new push to an open pull request: only what
+          # changed since the last head of this pull request whose whole run
+          # was green. Every other job reports green with its steps skipped,
+          # as for a docs-only diff. The first push (opened, reopened) and
+          # pushes to main run as before.
+          #
+          # The base: the newest successful run of this workflow for this
+          # pull request (its branch and number; same repository only, a fork
+          # always uses the whole diff) whose head is an ancestor of the new head. The changed
+          # files are that head..new head, plus old base..new base when main
+          # moved in between (the old base comes from the pr-base record that
+          # run uploaded). Any failure to find or read either -- API error, no
+          # such run, a head not in this history, a missing or malformed
+          # record -- keeps the full diff above, and says so.
+          if [ "${ACTION:-}" = synchronize ]; then
+            inc_reason=""
+            inc_changed=""
+            if [ "${PR_HEAD_REPO_ID:-}" != "${GITHUB_REPOSITORY_ID:-}" ]; then
+              inc_reason="pull request from another repository"
+            elif ! runs="$(curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?event=pull_request&status=success&per_page=50&branch=$(jq -rn --arg b "$PR_HEAD_REF" '$b|@uri')")"; then
+              inc_reason="could not list earlier runs"
+            else
+              green_sha="" green_run=""
+              while read -r sha run_id; do
+                case "$sha" in *[!0-9a-f]*|'') continue ;; esac
+                case "$run_id" in *[!0-9]*|'') continue ;; esac
+                if git merge-base --is-ancestor "$sha" "$HEAD_SHA" 2>/dev/null; then
+                  green_sha="$sha" green_run="$run_id"
+                  break
+                fi
+              done < <(printf '%s' "$runs" | jq -r --argjson repo "$GITHUB_REPOSITORY_ID" --arg cur "$HEAD_SHA" --argjson pr "${PR_NUMBER:-0}" \
+                '[.workflow_runs[]? | select(.head_repository.id == $repo and .head_sha != $cur and .conclusion == "success"
+                   and any(.pull_requests[]?; .number == $pr))]
+                 | sort_by(.created_at) | reverse | .[] | "\(.head_sha) \(.id)"' 2>/dev/null || true)
+              if [ -z "$green_sha" ]; then
+                inc_reason="no earlier all-green head of this pull request in this history"
+              else
+                old_base=""
+                if art="$(curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" \
+                      -H "Accept: application/vnd.github+json" \
+                      "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$green_run/artifacts?name=pr-base")" \
+                   && aid="$(printf '%s' "$art" | jq -r '[.artifacts[]? | select(.expired == false)][0].id // empty')" \
+                   && [ -n "$aid" ] \
+                   && curl -fsSL --max-time 60 -H "Authorization: Bearer $GH_TOKEN" \
+                      "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$aid/zip" -o "$RUNNER_TEMP/pr-base.zip" \
+                   && old_base="$(unzip -p "$RUNNER_TEMP/pr-base.zip" base.txt)"; then
+                  old_base="$(printf '%s' "$old_base" | tr -d '[:space:]')"
+                fi
+                case "$old_base" in
+                  ''|*[!0-9a-f]*) inc_reason="run $green_run has no readable pr-base record" ;;
+                  *)
+                    if [ "${#old_base}" != 40 ] || ! git cat-file -e "$old_base^{commit}" 2>/dev/null; then
+                      inc_reason="base $old_base recorded by run $green_run is not in this history"
+                    elif ! inc_changed="$( { git diff --name-only "$green_sha" "$HEAD_SHA" \
+                          && { [ "$old_base" = "$BASE_SHA" ] || git diff --name-only "$old_base" "$BASE_SHA"; }; } | LC_ALL=C sort -u)"; then
+                      inc_reason="could not diff against run $green_run"
+                    fi
+                    ;;
+                esac
+              fi
+            fi
+            if [ -z "$inc_reason" ]; then
+              echo "Incremental run: changes since head $green_sha (run $green_run, all green), base $old_base -> $BASE_SHA."
+              changed="$inc_changed"
+            else
+              echo "Incremental run not possible ($inc_reason); using the whole pull request diff."
+            fi
+          fi
+          echo "Changed files:"
+          echo "$changed"
+          docs_only=true
+          app_changed=false
+          server_changed=false
+          sync_changed=false
+          contracts_needed=false
+          # Set by a skill or skill-doc file (see the arm below): when the diff
+          # is otherwise prose only, just the bats files that read those files run.
+          skill_touched=false
+          # The actual test-file read-set for age-v1-contract/storage-jsonl,
+          # DERIVED rather than named (#706 recurred once already from a hand
+          # exception, and a hand exception is what this replaces): the four
+          # explicit entry points those two jobs invoke below, plus whichever
+          # bats files currently gate on age -- computed the exact same way
+          # age-v1-contract discovers its own age-gated files further down in
+          # this file (`grep -rl 'skip_if_no_age'`), so a file gaining or
+          # losing that marker is picked up here without anyone touching this
+          # workflow. `tests/test_remote*.bats` alone matches six files by
+          # name and only one of them (test_remote.bats) is in this set; the
+          # other five (including the walkthroughs' own guard test) do not
+          # read either contract, and naming each one as its own exception is
+          # the same defect this replaces, just moved.
+          contract_test_files="$(printf '%s\n' \
+            tests/sync_cipher.test.mjs \
+            tests/test_sync_cipher.bats \
+            tests/test_jsonl_remote_sync.bats \
+            tests/test_storage_contract.bats \
+            $(grep -rl 'skip_if_no_age' tests/*.bats 2>/dev/null || true))"
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              docs/remote-setup*.md) docs_only=false ;;
+              docs/*) ;;
+              site/*) ;;
+              app/*) app_changed=true ;;
+              server/*) docs_only=false; server_changed=true; contracts_needed=true ;;
+              # Split from the broad sync-engine arm below on purpose:
+              # `tests/test_remote*.bats` decides `sync_changed` for six real
+              # bats files (all of them ARE the sync engine's own tests, or
+              # at least reachable from this glob by name), but only some of
+              # them are in `contract_test_files` above. contracts_needed is
+              # therefore a membership check against the derived set, not an
+              # unconditional true the way `sync_changed` on the same line
+              # is -- that half of this arm is correct as broad, this half
+              # was not.
+              tests/test_remote*.bats)
+                docs_only=false; sync_changed=true
+                if printf '%s\n' "$contract_test_files" | grep -qxF -- "$f"; then
+                  contracts_needed=true
+                fi
+                ;;
+              scripts/remote*.sh|scripts/internal/*|scripts/drivers/storage/*|scripts/lib/*|tests/*sync*.*|server/test/sync-client.integration.test.ts|.github/workflows/tests.yml) docs_only=false; sync_changed=true; contracts_needed=true ;;
+              llms.txt|llms-full.txt) ;;
+              CHANGELOG.md|CONTRIBUTING.md|CONTRIBUTING.ja.md|PRIVACY.md|SECURITY.md|ARCHITECTURE.md|ARCHITECTURE.ja.md|RELEASING.md|LICENSE) ;;
+              # Files bats reads by name: the skill text, the per-type templates
+              # it renders, and the READMEs whose headings and paths tests check
+              # (test_delivery_choice_screen, test_capability_docs). A diff of
+              # only these and the prose above runs only the bats files that
+              # name them (the skill test set, derived below), not the suite.
+              SKILL.md|README.md|README.ja.md|scripts/drivers/types/*/template.md|scripts/drivers/terminals/*/README.md|scripts/drivers/ext-tools/README.md) skill_touched=true ;;
+              # The version bump, which is the entire diff of a release PR
+              # (#875). A release runs the full matrix a third time here, for a
+              # branch cut from main that adds only these, and the third run
+              # costs 42 minutes.
+              #
+              # Safe because nothing in the suite READS them, which was measured
+              # rather than read off a grep: with all four set to a nonsense
+              # version, test_cut_release / test_install / test_release_dist_tag
+              # / test_bump_app_version / test_codex_monitor stayed green across
+              # 91 tests, and a control (exit 42 appended to scripts/version.sh)
+              # reddened two of them, so that green was an observation and not a
+              # suite that failed to run. The five files that MENTION VERSION
+              # all write their own into a throwaway fixture; a grep hit is not
+              # a read.
+              #
+              # This list is `cut-release.sh`'s FILES plus one deliberate,
+              # hand-maintained exception: cliff.toml. `cut-release.sh`
+              # declares the set it commits in its own FILES variable and
+              # never writes cliff.toml; a cliff.toml change on a release
+              # branch is a mapping added by hand (#875).
+              # tests/test_release_ci_skip.bats fails unless this list equals
+              # FILES plus cliff.toml — so adding a file to FILES without
+              # adding it here is caught, rather than silently skipping the
+              # suite for a file nobody measured.
+              #
+              # cliff.toml joined this arm because a release PR sometimes
+              # carries a hand-edited cliff.toml line (catching a commit
+              # subject the changelog generator would otherwise drop — #1084,
+              # #1428, and the 1.4.2 release PR all did this), and until now
+              # that rode outside the set and forced the full matrix. Also
+              # measured, not grepped: corrupting cliff.toml left
+              # test_cut_release.bats and test_release_ci_skip.bats green
+              # (git-cliff is a recorder stub in those tests, so its contents
+              # is never read), and a control (a deliberate `exit 42` appended
+              # to cut-release.sh) reddened three of them.
+              VERSION|package.json|.claude-plugin/plugin.json|cliff.toml) ;;
+              # Only the contract jobs' own inputs (the sync/storage/server arms
+              # above) run them on a pull request; the daily run covers the rest.
+              *) docs_only=false ;;
+            esac
+          done <<< "$changed"
+          # The skill test set: every bats file that names the skill text, a
+          # template, the skill renderer or a README. Derived by grep each run,
+          # so a test that starts reading one of them joins the set without a
+          # change here. The release pull request and the daily run still run
+          # every file this skips.
+          skill_only=false
+          skill_set=""
+          # Set when the skill set cannot be trusted: the whole suite runs, with
+          # no per-file selection either.
+          force_all=false
+          if [ "$docs_only" = true ] && [ "$skill_touched" = true ]; then
+            docs_only=false
+            skill_rc=0
+            skill_set="$(grep -lE 'SKILL\.md|template\.md|skill-render|render-plugin-skill|README(\.ja)?\.md' tests/*.bats)" || skill_rc=$?
+            if [ "$skill_rc" = 0 ] && [ -n "$skill_set" ]; then
+              skill_set="$(printf '%s\n' "$skill_set" | LC_ALL=C sort)"
+              skill_only=true
+              echo "Skill/doc files only: running the skill test set ($(printf '%s\n' "$skill_set" | grep -c .) files):"
+              printf '%s\n' "$skill_set"
+            else
+              # No match, or grep failed part way (exit 2 can come with a
+              # partial list): an incomplete set would skip tests that read
+              # these files, so run everything.
+              echo "Skill test set could not be derived (grep exit $skill_rc); running the whole suite."
+              skill_set=""
+              force_all=true
+              contracts_needed=true
+            fi
+          fi
+          echo "Result: docs_only=$docs_only app_changed=$app_changed server_changed=$server_changed sync_changed=$sync_changed contracts_needed=$contracts_needed"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "app_changed=$app_changed" >> "$GITHUB_OUTPUT"
+          echo "server_changed=$server_changed" >> "$GITHUB_OUTPUT"
+          echo "sync_changed=$sync_changed" >> "$GITHUB_OUTPUT"
+          echo "contracts_needed=$contracts_needed" >> "$GITHUB_OUTPUT"
+          echo "skill_only=$skill_only" >> "$GITHUB_OUTPUT"
+          echo "full=false" >> "$GITHUB_OUTPUT"
+
+          # Test files whose inputs the diff does not touch. The table of
+          # inputs is traced, not guessed (select-bats.mjs explains the
+          # rules), and every doubt runs the file: an error here, an unknown
+          # path, a CI-definition change all leave the list empty, which runs
+          # the whole suite. Pushes (main, integration) never get here, so
+          # they keep running everything.
+          bats_skip=""
+          if [ "$force_all" = true ]; then
+            echo "bats files skipped: 0 (whole suite)"
+          elif [ "$skill_only" = true ]; then
+            bats_skip="$(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort \
+              | grep -vxF -f <(printf '%s\n' "$skill_set") | paste -sd, - || true)"
+            echo "bats files skipped: $(printf '%s' "$bats_skip" | tr ',' '\n' | grep -c . || true)"
+          elif [ "$docs_only" != true ]; then
+            printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
+            if sel="$(node .github/scripts/select-bats.mjs --changed "$RUNNER_TEMP/changed.txt")"; then
+              bats_skip="$(printf '%s\n' "$sel" | grep -v '^$' | paste -sd, - || true)"
+              echo "bats files skipped: $(printf '%s' "$bats_skip" | tr ',' '\n' | grep -c . || true)"
+              printf '%s\n' "$sel"
+            else
+              echo "::warning title=bats selection::could not decide which bats files to skip; running every file"
+            fi
+          fi
+          echo "bats_skip=$bats_skip" >> "$GITHUB_OUTPUT"
+
+          # The Windows legs with nothing to run: a docs-only diff, or every
+          # target file skipped. The legs and targets are bats-windows' matrix
+          # below (tests/test_ci_skill_set.bats checks the two agree).
+          windows_legs='install helpers=tests/test_install.bats
+          windows runtime (#567)=tests/test_codex_monitor.bats tests/test_codex_bridge_launcher.bats
+          codex hook wrapper (#1015)=tests/test_delivery.bats
+          driver input (#817)=tests/test_remote_sync_driver_input.bats'
+          idle="|"
+          while IFS='=' read -r leg targets; do
+            leg="${leg#"${leg%%[![:space:]]*}"}"
+            leg_runs=true
+            if [ "$docs_only" = true ]; then
+              leg_runs=false
+            elif [ -n "$bats_skip" ]; then
+              leg_runs=false
+              for t in $targets; do
+                case ",$bats_skip," in *",$t,"*) ;; *) leg_runs=true ;; esac
+              done
+            fi
+            [ "$leg_runs" = true ] || idle="$idle$leg|"
+          done <<< "$windows_legs"
+          echo "windows_idle_legs=$idle" >> "$GITHUB_OUTPUT"
+
+      # This run's base, for the next push's incremental run (above).
+      - name: Record this run's base
+        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pr-base"
+          printf '%s\n' "$BASE_SHA" > "$RUNNER_TEMP/pr-base/base.txt"
+      - name: Upload this run's base
+        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-base
+          path: ${{ runner.temp }}/pr-base/base.txt
+          retention-days: 14
+          overwrite: true
+
+  bats-shard:
+    # The docs-only skip below reports this check green without running the
+    # suite -- correctly, so the required aggregate can be satisfied -- but a
+    # green that measured nothing must not read like one that ran 24 files
+    # (#798). The name says which it was. Only the shard checks change name;
+    # the required contexts are `bats` (the aggregate) and the Windows install
+    # leg, and neither is renamed, so branch protection sees exactly what it
+    # saw. `needs` is one of the contexts a job name may read.
+    name: bats (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.total }})${{ needs.changes.outputs.docs_only == 'true' && ' — docs-only, suite skipped' || '' }}
+    needs: changes
+    # Run even if `changes` somehow failed/was skipped — fail open to the full
+    # suite rather than leaving this REQUIRED check unreported (which would
+    # block the PR). When changes failed, docs_only is empty → heavy steps run.
+    # The one exception is action == 'closed' (#1304, see the concurrency
+    # block above): that run's own PR is already resolved, nothing needs a
+    # required-check verdict from it, so this and every other heavy job below
+    # skip at the JOB level (not just their steps) rather than each still
+    # claiming a runner to run a no-op checkout+skip.
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    # A macOS shard with nothing to run (an ordinary pull request, or a
+    # docs-only diff) reports from an ubuntu runner instead of waiting for a
+    # macOS one. Shard 5 stays on macOS when the jsonl contract runs there.
+    runs-on: ${{ (matrix.os == 'macos-latest' && (needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.full == 'false') && !(matrix.shard == 5 && needs.changes.outputs.contracts_needed != 'false')) && 'ubuntu-latest' || matrix.os }}
+    # `actions: read` lets a rerun find the earlier attempt's results record (below).
+    permissions:
+      contents: read
+      actions: read
+    # NOT "a timeout is a genuine hang" (#848): a cancellation here is a wall-
+    # clock cap being reached, and a shard that is still passing tests right up
+    # to the cap looks identical to one that is actually stuck. #857 hit this
+    # on macOS at 25m29s with all 335 of its tests ok and the last one landing
+    # at 24m53s -- a shard that finished normally a heartbeat too late, not a
+    # hang. Distinguishing the two needs the job's own log (does the last `ok`
+    # land seconds before cancellation, or does output stop cold with time
+    # left on the cap), not this number.
+    #
+    # Sized with real margin, not "generous" by assertion. Measured 2026-08-19
+    # (run 32193147987, macOS): the four shards ran 890s/824s/540s/1230s, and
+    # the heaviest (1230s) had 270s of the old 1500s cap left -- 18%. After
+    # #847's pin (shard-tests.sh) removes the two disproportionate files
+    # (722s, 380s) from the ordinary weighted pool, the worst remaining shard
+    # is estimated at the heavier pin's own floor (722s) plus a fair share of
+    # what is left of the suite (~2382s / 4 shards =~ 595s, generously ~700s
+    # unevenly) =~ 1420s, plus runner-speed variance -- call it 1700s. 1800s
+    # (30m) leaves real headroom over that estimate, not merely over last
+    # week's number. The 2 known intermittent reds (ubuntu 4/4's
+    # `_wait_pidfile`, windows runtime #567) are unrelated to this cap.
+    timeout-minutes: 30
+    strategy:
+      # Cover both GNU (Linux) and BSD (macOS) userlands — the scripts shell out
+      # to sed/stat/mktemp/ps etc. whose flags differ between them.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        # macOS runs 6 shards, Linux 10. Five shards gave macOS shards of 1527-1692 s
+        # on real runners (cap 1800 s, #1107), so macOS stays at 6. GitHub runs at
+        # most 5 macOS jobs at once for this account, so a sixth shard can wait for
+        # a slot; folding the macOS storage contract into shard 5 (instead of a job
+        # of its own) keeps a run at 6 macOS bats jobs, not 7.
+        exclude:
+          - { os: macos-latest, shard: 7 }
+          - { os: macos-latest, shard: 8 }
+          - { os: macos-latest, shard: 9 }
+          - { os: macos-latest, shard: 10 }
+        include:
+          - { os: ubuntu-latest, total: 10 }
+          - { os: macos-latest, total: 6 }
+    env:
+      SHARD_TOTAL: ${{ matrix.total }}
+      # A single bats test that hangs used to hold a shard until its 30-minute
+      # cap (test_remote #54, then a rerun on top of it). No test legitimately
+      # runs this long; the offender is named in the log and fails alone.
+      BATS_TEST_TIMEOUT: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      # Whether this shard runs the suite: not on a docs-only diff, and the
+      # macOS shards only on a full run (release pull request, daily).
+      - name: Decide whether this shard runs
+        id: gate
+        env:
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          FULL: ${{ needs.changes.outputs.full }}
+          MATRIX_OS: ${{ matrix.os }}
+        run: |
+          run=true
+          if [ "$DOCS_ONLY" = true ]; then
+            run=false
+          elif [ "$MATRIX_OS" = macos-latest ] && [ "$FULL" = false ]; then
+            run=false
+            echo "macOS shard on an ordinary pull request: skipped; macOS runs on the release pull request and daily."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - name: Docs-only change — skipping suite
+        if: needs.changes.outputs.docs_only == 'true'
+        run: |
+          echo "Diff is documentation-only; skipping the bats suite and reporting green to satisfy the required check."
+          echo "::notice title=bats shard skipped::docs-only diff — this shard ran 0 test files; its green satisfies the required check and measures nothing (#798)"
+
+      - name: Compute this shard's test files
+        if: steps.gate.outputs.run == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
+          AGMSG_BATS_SKIP: ${{ needs.changes.outputs.bats_skip }}
+        run: |
+          set -euo pipefail
+          if [ "$SHARD" -gt "$SHARD_TOTAL" ]; then
+            echo "::error::matrix shard $SHARD exceeds SHARD_TOTAL=$SHARD_TOTAL"
+            exit 1
+          fi
+          .github/scripts/shard-tests.sh "$SHARD" "$SHARD_TOTAL" > shard-files.txt
+          # With nothing skipped every shard must have work: an empty one means
+          # the partition lost files. With files skipped, a small remainder can
+          # leave a shard empty, which is fine and said out loud.
+          if [ ! -s shard-files.txt ] && [ -z "$AGMSG_BATS_SKIP" ]; then
+            echo "::error::shard $SHARD of $SHARD_TOTAL was assigned no test files"
+            exit 1
+          fi
+          if [ -n "$AGMSG_BATS_SKIP" ]; then
+            skipped="$(printf '%s' "$AGMSG_BATS_SKIP" | tr ',' '\n' | grep -c .)"
+            echo "::notice title=bats files skipped::$skipped test file(s) skipped because nothing they read changed; this shard runs $(grep -c . shard-files.txt || true)"
+          fi
+
+      # A rerun (run_attempt > 1) runs only what the earlier attempt of THIS shard
+      # did not pass: files recorded as passed are skipped, files with named
+      # failures run just those tests, everything else runs whole. The record is
+      # the bats-results artifact each attempt uploads. No record, an unreadable
+      # one, or any error here means the whole shard runs: this step can only
+      # remove work from a file the record positively says passed.
+      - name: Plan the rerun from the earlier attempt
+        id: plan
+        if: steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARD: ${{ matrix.shard }}
+          MATRIX_OS: ${{ matrix.os }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set +e
+          rm -f "$RUNNER_TEMP/bats-plan.tsv" "$RUNNER_TEMP/bats-prior.tsv"
+          if [ "$ATTEMPT" -gt 1 ] && [ -s shard-files.txt ]; then
+            .github/scripts/fetch-prior-bats-results.sh "$MATRIX_OS" "$SHARD" "$ATTEMPT" "$RUNNER_TEMP/bats-prior.tsv"
+            if [ -s "$RUNNER_TEMP/bats-prior.tsv" ]; then
+              if .github/scripts/bats-rerun-plan.sh shard-files.txt "$RUNNER_TEMP/bats-prior.tsv" > "$RUNNER_TEMP/bats-plan.tsv.new"; then
+                mv "$RUNNER_TEMP/bats-plan.tsv.new" "$RUNNER_TEMP/bats-plan.tsv"
+                skip="$(awk -F'\t' '$1 == "skip"' "$RUNNER_TEMP/bats-plan.tsv" | grep -c .)"
+                only="$(awk -F'\t' '$1 == "only" { print $2 }' "$RUNNER_TEMP/bats-plan.tsv" | sort -u | grep -c .)"
+                all="$(awk -F'\t' '$1 == "all"' "$RUNNER_TEMP/bats-plan.tsv" | grep -c .)"
+                echo "::notice title=bats rerun::attempt $ATTEMPT: $skip file(s) passed before and are skipped, $only file(s) rerun only their failed tests, $all file(s) run whole"
+                if [ "$all" -eq 0 ] && [ "$only" -eq 0 ]; then
+                  echo "all_skip=true" >> "$GITHUB_OUTPUT"
+                fi
+              else
+                echo "::notice title=bats rerun::attempt $ATTEMPT: could not build a rerun plan; the whole shard runs"
+                rm -f "$RUNNER_TEMP/bats-plan.tsv.new" "$RUNNER_TEMP/bats-plan.tsv"
+              fi
+            else
+              echo "::notice title=bats rerun::attempt $ATTEMPT: no earlier results for this shard; the whole shard runs"
+            fi
+          fi
+          exit 0
+
+      - name: Ensure sqlite3 is available (Linux)
+        if: runner.os == 'Linux' && steps.gate.outputs.run == 'true' && steps.plan.outputs.all_skip != 'true'
+        run: sqlite3 --version >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
+
+      # Install a modern bats-core (the suite uses BATS_TEST_TMPDIR) into a
+      # HOME-local npm prefix. This avoids both the ubuntu runner's EACCES on
+      # `npm i -g` under /usr/local and the macOS SIP block on /usr/lib that the
+      # bats-core action's default install paths hit.
+      - name: Install bats
+        if: (steps.gate.outputs.run == 'true' && steps.plan.outputs.all_skip != 'true') || (matrix.os == 'macos-latest' && matrix.shard == 5 && needs.changes.outputs.contracts_needed != 'false')
+        run: |
+          npm config set prefix "$HOME/.npm-global"
+          npm install -g bats
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+
+      - name: Show tool versions
+        if: steps.gate.outputs.run == 'true' && steps.plan.outputs.all_skip != 'true'
+        run: |
+          bash --version | head -1
+          sqlite3 --version
+          bats --version
+
+      # Diagnostics for the shards that report every test ok and then sit
+      # silent until the job's cap. The sampler writes to a file and never to
+      # this step's stdout: a process holding that pipe is one of the things
+      # under suspicion, so the instrument must not be able to cause what it is
+      # measuring. It closes fds 3 and 4 for the same reason, and gives itself a
+      # hard lifetime so it cannot outlive the job it is watching.
+      - name: Start hang sampler
+        if: steps.gate.outputs.run == 'true' && steps.plan.outputs.all_skip != 'true'
+        continue-on-error: true
+        run: |
+          set +e
+          cat > "$RUNNER_TEMP/sampler.sh" <<'SAMPLER'
+          #!/usr/bin/env bash
+          out="$RUNNER_TEMP/hang-samples.txt"
+          : > "$out"
+          for i in $(seq 1 46); do
+            [ -f "$RUNNER_TEMP/bats-done" ] && { echo "== bats finished, sampler stopping at sample $i" >> "$out"; break; }
+            {
+              echo "===== sample $i  $(date -u +%H:%M:%S)"
+              ps -ef 2>/dev/null | grep -vE '\[' | tail -n +2
+              # One lsof over every candidate at once. Per-pid calls put the two
+              # ends of a pipe in separate blocks minutes apart in the log, and
+              # a reader has to spot that two numbers match; in the 08-01 hang
+              # nobody did, and a 14-line cap had cut the decisive line anyway.
+              pids="$(ps -eo pid=,comm= 2>/dev/null \
+                | awk '$2 ~ /node|python|bats|bash/ {printf "%s%s", sep, $1; sep=","}')"
+              if [ -n "$pids" ]; then
+                lsof -F pcftDin -p "$pids" 2>/dev/null > "$RUNNER_TEMP/sample-lsof.txt"
+                echo "----- pipes held by more than one process:"
+                awk -f "$GITHUB_WORKSPACE/.github/scripts/pipe-holders.awk" "$RUNNER_TEMP/sample-lsof.txt"
+                echo "----- every descriptor they hold (no cap):"
+                lsof -p "$pids" 2>/dev/null
+              fi
+              echo "----- bats temp dirs left behind:"
+              ls -la "${TMPDIR:-/tmp}" 2>/dev/null \
+                | awk 'tolower($0) ~ /bats/ { n++; if (n <= 20) print }'
+            } >> "$out" 2>&1
+            sleep 30
+          done
+          SAMPLER
+          chmod +x "$RUNNER_TEMP/sampler.sh"
+          nohup "$RUNNER_TEMP/sampler.sh" >/dev/null 2>&1 3>&- 4>&- &
+          echo "sampler pid $!"
+
+      - name: Run bats suite (this shard)
+        if: steps.gate.outputs.run == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}
+          AGMSG_BATS_RESULTS: ${{ runner.temp }}/bats-results.tsv
+        run: |
+          set +e
+          # The plan (rerun only) is read by the runner; absent on a first attempt
+          # and whenever planning failed, which runs every file.
+          if [ -s "$RUNNER_TEMP/bats-plan.tsv" ]; then
+            export AGMSG_BATS_PLAN="$RUNNER_TEMP/bats-plan.tsv"
+          fi
+          if [ ! -s shard-files.txt ]; then
+            echo "this shard has no test files left after the skips"
+            : > "$RUNNER_TEMP/bats-done"
+            exit 0
+          fi
+          .github/scripts/run-bats-timed.sh shard-files.txt "$RUNNER_TEMP/bats-timings.tsv"
+          status=$?
+          : > "$RUNNER_TEMP/bats-done"
+          exit $status
+
+      # The jsonl storage contract on macOS (BSD userlands), formerly its own
+      # job. Runs after the shard's files so a failure there is reported on its
+      # own step, and only on shard 5 so it runs once. Gated exactly as the job
+      # it replaced was: on contracts_needed alone, not on the shard's own gate,
+      # so a pull request that touches the contract's inputs runs it even though
+      # the macOS shard skips its suite. bats itself is installed for this step
+      # even when the suite is skipped (below).
+      - name: Storage contract against the jsonl driver (macOS)
+        if: matrix.os == 'macos-latest' && matrix.shard == 5 && needs.changes.outputs.contracts_needed != 'false' && !cancelled()
+        env:
+          AGMSG_STORAGE_DRIVER: jsonl
+        run: |
+          jq --version
+          bats --print-output-on-failure tests/test_storage_contract.bats
+
+      # always() so this also runs when the job is cancelled at its cap, which
+      # is the only case that matters here.
+      # continue-on-error and a best-effort body: this step exists to describe a
+      # failure, and a probe that returns non-zero -- lsof on a pid that has just
+      # exited, a grep that matches nothing -- must never be what turns a green
+      # shard red. The runner's default shell is `bash -e`, so -e is dropped
+      # explicitly and every probe is allowed to fail. `head` is avoided in
+      # pipelines for the same reason: it closes the pipe early and SIGPIPEs
+      # whatever was writing.
+      - name: Hang forensics
+        if: always() && steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        run: |
+          set +e
+          set +o pipefail 2>/dev/null || true
+          echo "##### live snapshot at $(date -u +%H:%M:%S 2>/dev/null)"
+          ps -ef 2>/dev/null | awk 'NR > 1 && NR <= 61'
+          # One snapshot over every candidate, so both ends of a pipe are in the
+          # same dump and can be matched by machine rather than by eye.
+          pids="$(ps -eo pid=,comm= 2>/dev/null \
+            | awk '$2 ~ /node|python|bats|bash|sleep/ {printf "%s%s", sep, $1; sep=","}')"
+          if [ -n "$pids" ]; then
+            lsof -F pcftDin -p "$pids" 2>/dev/null > "$RUNNER_TEMP/forensic-lsof.txt"
+          else
+            : > "$RUNNER_TEMP/forensic-lsof.txt"
+          fi
+          echo "##### pipes held by more than one process:"
+          echo "##### (a shard that reported every test ok and is still open is usually one of these:"
+          echo "#####  a process that outlived its caller, holding the pipe bats is waiting to see close)"
+          awk -f "$GITHUB_WORKSPACE/.github/scripts/pipe-holders.awk" "$RUNNER_TEMP/forensic-lsof.txt"
+          echo "##### every descriptor those processes hold (no per-pid cap):"
+          lsof -p "$pids" 2>/dev/null
+          echo "##### bats temp remnants:"
+          ls -la "${TMPDIR:-/tmp}" 2>/dev/null \
+            | awk 'tolower($0) ~ /bats/ { n++; if (n <= 20) print }'
+          echo "##### sampler timeline:"
+          if [ -s "$RUNNER_TEMP/hang-samples.txt" ]; then
+            cat "$RUNNER_TEMP/hang-samples.txt" 2>/dev/null
+          else
+            echo "(no samples)"
+          fi
+          exit 0
+
+      - name: Upload hang samples
+        if: always() && steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: hang-samples-${{ matrix.os }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/hang-samples.txt
+          if-no-files-found: ignore
+          retention-days: 3
+
+      # What this attempt saw per file, for the next attempt of this shard. The
+      # attempt number is in the name because a rerun cannot re-upload a name an
+      # earlier attempt of the same run already used.
+      - name: Upload bats results (for a rerun)
+        if: always() && steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: bats-results-${{ matrix.os }}-${{ matrix.shard }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bats-results.tsv
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload bats timings
+        if: always() && steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: bats-timings-${{ matrix.os }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/bats-timings.tsv
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Keep the required check name stable even if the shard count changes.
+  bats:
+    name: bats
+    needs: [changes, bats-shard]
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check shard results
+        env:
+          RESULT: ${{ needs.bats-shard.result }}
+        run: |
+          set -euo pipefail
+          case "$RESULT" in
+            success) ;;
+            skipped) echo "::error::the bats shards did not run"; exit 1 ;;
+            *) echo "::error::the bats shards did not all pass (result: $RESULT)"; exit 1 ;;
+          esac
+
+      - name: Docs-only change — no shard manifests to verify
+        if: needs.changes.outputs.docs_only == 'true'
+        # Same conclusion as a full pass -- this is the required context and a
+        # docs-only PR must stay mergeable -- but the run says which green it
+        # is, where a person reads it: the checks tab (annotation) and the run
+        # summary. `gh pr checks` still prints `bats pass`; the shard lines
+        # beside it now carry "docs-only, suite skipped" (#798).
+        run: |
+          echo "Diff is documentation-only; shard manifests are not expected."
+          echo "::notice title=bats::docs-only diff — the bats suite did not run on any shard; this green satisfies the required check and measures nothing (#798)"
+          printf '%s\n' "## bats: docs-only, suite skipped" "" "The diff was documentation-only, so no shard ran the bats suite. This green satisfies the required check; it is not evidence that the suite passes (#798)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the shard partition covers the whole suite
+        if: needs.changes.outputs.docs_only != 'true'
+        # Recomputes the partition instead of collecting each shard's own
+        # record of what it ran (a bats-manifest-* artifact, downloaded and
+        # unioned here). That depended on every shard from THIS run having
+        # uploaded one -- true for an ordinary run, false for `gh run rerun
+        # --failed`, which only re-executes the shards that failed and
+        # leaves the rest without a fresh artifact (measured, #1057: `cat:
+        # manifests/bats-manifest-macos-latest-*/shard-files.txt: No such
+        # file`), so a --failed rerun went red here even when every shard
+        # had actually passed. shard-tests.sh's partition is a pure function
+        # of the tree and $SHARD_TOTAL -- no OS parameter, see its own
+        # header -- so recomputing it here needs nothing any shard produced,
+        # and is the same union on every run regardless of which shards (if
+        # any) were actually re-executed.
+        env:
+          AGMSG_BATS_SKIP: ${{ needs.changes.outputs.bats_skip }}
+          # Linux total, macOS total: the `total` values of the bats-shard matrix.
+          SHARD_TOTALS: '10 6'
+          FULL: ${{ needs.changes.outputs.full }}
+        run: |
+          set -euo pipefail
+          expected="$(find tests -maxdepth 1 -name '*.bats' | LC_ALL=C sort)"
+          if [ -n "$AGMSG_BATS_SKIP" ]; then
+            # The files the run chose not to run are not expected to be covered.
+            expected="$(printf '%s\n' "$expected" | grep -vxF -f <(printf '%s' "$AGMSG_BATS_SKIP" | tr ',' '\n') || true)"
+          fi
+          for SHARD_TOTAL in $SHARD_TOTALS; do
+            actual="$(
+              for shard in $(seq 1 "$SHARD_TOTAL"); do
+                .github/scripts/shard-tests.sh "$shard" "$SHARD_TOTAL"
+              done | LC_ALL=C sort
+            )"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::shards 1..$SHARD_TOTAL do not exactly cover tests/*.bats (less the skipped files)"
+              exit 1
+            fi
+          done
+          # The other green, named the same way (#798): how many files the
+          # shards ran, so a full pass and a skip never read alike.
+          # grep -c exits 1 on a count of 0, which a diff that skips every file
+          # legitimately produces; that is a result, not a failure.
+          count="$(printf '%s\n' "$expected" | grep -c . || true)"
+          # What ran: macOS shards run only on a full run (release pull request,
+          # daily); an ordinary pull request runs the ubuntu shards alone.
+          if [ "$FULL" = true ]; then ran="the ubuntu (10) and macOS (6) shards"; else ran="the ubuntu shards only (macOS runs on the release pull request and daily)"; fi
+          if [ -n "$AGMSG_BATS_SKIP" ]; then
+            skipped="$(printf '%s' "$AGMSG_BATS_SKIP" | tr ',' '\n' | grep -c . || true)"
+            printf '%s\n' "## bats: suite ran, $skipped file(s) skipped" "" "$count test files ran on $ran, and every shard that ran passed. $skipped more file(s) were not run because nothing they read was changed by this diff; the release pull request and the daily run cover them." >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' "## bats: suite ran" "" "$count test files ran on $ran, and every shard that ran passed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # The age-v1 vectors are shared normative fixtures. Exercise them with the
+  # pinned standard age implementation instead of accepting only mock crypto
+  # or skipping on runners that do not preinstall age.
+  age-v1-contract:
+    name: age-v1 contract
+    needs: changes
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    runs-on: ubuntu-latest
+    # Was 10, sized for the vectors and one filtered test. This job now runs
+    # every age-gated test -- about a hundred, across two files -- on top of a
+    # go install, so the old cap would have turned a slow runner into a
+    # cancellation rather than a result.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Docs-only change — skipping contract
+        if: needs.changes.outputs.contracts_needed == 'false'
+        run: echo "Diff does not touch anything the age-v1 contract reads; skipping."
+
+      - uses: actions/setup-go@v5
+        if: needs.changes.outputs.contracts_needed != 'false'
+        with:
+          go-version: '1.25.x'
+
+      - name: Ensure SQLite and jq are available
+        if: needs.changes.outputs.contracts_needed != 'false'
+        run: |
+          sqlite3 --version >/dev/null 2>&1 && jq --version >/dev/null 2>&1 || {
+            sudo apt-get update
+            sudo apt-get install -y sqlite3 jq
+          }
+
+      - name: Install pinned age implementation
+        if: needs.changes.outputs.contracts_needed != 'false'
+        run: |
+          go install filippo.io/age/cmd/age@v1.3.1
+          go install filippo.io/age/cmd/age-keygen@v1.3.1
+          npm config set prefix "$HOME/.npm-global"
+          npm install -g bats
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+
+      - name: Run age-v1 shared vectors
+        if: needs.changes.outputs.contracts_needed != 'false'
+        run: |
+          age_bin="$(go env GOPATH)/bin/age"
+          AGMSG_AGE_BIN="$age_bin" node --test tests/sync_cipher.test.mjs
+          AGMSG_AGE_BIN="$age_bin" bats --print-output-on-failure tests/test_sync_cipher.bats
+          AGMSG_AGE_BIN="$age_bin" bats --print-output-on-failure tests/test_jsonl_remote_sync.bats
+          AGE_BIN="$age_bin" node docs/spec/vectors/verify-age-v1-vectors.mjs
+
+      # Every test that gates itself on age, discovered from the tree rather than
+      # listed here. A list is how #567 happened on the Windows side: a file the
+      # list did not name ran in no job at all, and CI went on reporting green
+      # while never executing it. The same hole was open here -- 31 tests gate on
+      # age, the shards skip them for want of the binary, and this job named one
+      # of them, so 30 were executed nowhere. Two of those were already red.
+      - name: Run every age-gated test
+        if: needs.changes.outputs.contracts_needed != 'false'
+        run: |
+          command -v age >/dev/null
+          command -v age-keygen >/dev/null
+          files="$(grep -rl 'skip_if_no_age' tests/*.bats | sort | tr '\n' ' ')"
+          echo "age-gated files: $files"
+          # A discovery that finds nothing must fail loudly. Silently running no
+          # tests is indistinguishable from running them all successfully, which
+          # is the failure this step exists to end.
+          [ -n "$files" ] || { echo "::error::no age-gated test files found; the discovery is broken"; exit 1; }
+          # shellcheck disable=SC2086
+          bats --print-output-on-failure $files
+
+  # Continuously verify that the storage contract is backend-portable: run the
+  # SAME driver-agnostic contract suite against the jsonl driver (the sqlite run
+  # is covered by the `bats` job above). This catches silent rot in jsonl as the
+  # contract evolves. Not a required check yet (promote once stable). duckdb is an
+  # opt-in accelerator, absent on the runner, so the jq path is exercised here.
+  storage-jsonl:
+    name: storage contract (jsonl, ${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    runs-on: ${{ (matrix.os == 'macos-latest' && needs.changes.outputs.contracts_needed == 'false') && 'ubuntu-latest' || matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      # Both userlands — the jsonl driver shells out to jq/sed/sort/cksum/paste,
+      # whose behaviour differs between GNU (Linux) and BSD (macOS).
+      fail-fast: false
+      matrix:
+        # The macOS leg runs as the last step of macOS bats shard 5 (see the
+        # bats-shard job): a macOS job of its own would be a sixth, and only 5
+        # run at once.
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Docs-only change — skipping
+        if: needs.changes.outputs.contracts_needed == 'false'
+        run: echo "Diff does not touch anything the jsonl storage contract reads; skipping."
+
+      - name: Ensure jq + sqlite3 (Linux)
+        if: runner.os == 'Linux' && needs.changes.outputs.contracts_needed != 'false'
+        run: |
+          jq --version >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y jq; }
+          sqlite3 --version >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
+
+      - name: Install bats
+        if: needs.changes.outputs.contracts_needed != 'false'
+        run: |
+          npm config set prefix "$HOME/.npm-global"
+          npm install -g bats
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+
+      - name: Show tool versions
+        if: needs.changes.outputs.contracts_needed != 'false'
+        run: |
+          jq --version
+          sqlite3 --version
+          bats --version
+
+      - name: Run the storage contract against the jsonl driver
+        if: needs.changes.outputs.contracts_needed != 'false'
+        env:
+          AGMSG_STORAGE_DRIVER: jsonl
+        run: bats --print-output-on-failure tests/test_storage_contract.bats
+
+  # Windows coverage for the native helpers shipped in #103 (Git Bash runner,
+  # sqlite3 compatibility shim, cygpath normalization). The POSIX-assuming suite
+  # is not fully green on Windows yet, so this is staged (#125): a single focused
+  # leg targeting the Windows-relevant install tests. Not a required check yet —
+  # promote it to required once it is reliably green. The required checks stay
+  # bats (ubuntu/macos).
+  #
+  # The old informational "full" leg (the whole suite, continue-on-error) was
+  # removed: it ran POSIX-assuming tests that hang on Windows and hit the job
+  # timeout. A timed-out job reports "cancelled", and continue-on-error does NOT
+  # absorb a cancellation (only a failure), so it turned the whole tests run red.
+  # Windows-relevant tests get fixed in separate PRs and folded into this leg.
+  bats-windows:
+    name: bats (windows-latest, ${{ matrix.leg }})
+    needs: changes
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    # A leg with nothing to run reports its (required) check from an ubuntu
+    # runner, so a skip never waits for a Windows runner. Its steps skip there
+    # as before; anything unexpected in the outputs keeps it on Windows.
+    runs-on: ${{ (needs.changes.outputs.docs_only == 'true' || contains(needs.changes.outputs.windows_idle_legs, format('|{0}|', matrix.leg))) && 'ubuntu-latest' || 'windows-latest' }}
+    # Bound the job so an unexpected hang can't pin a runner. The focused leg is
+    # fast and green today; this is just a safety net.
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Focused leg: the install-side native Windows helpers (#103). These
+          # are green on windows-latest today and are the candidate to promote
+          # to a required check.
+          - leg: install helpers
+            filter: "[Ww]indows"
+            target: tests/test_install.bats
+            sqlite: true
+          # The Windows runtime path, which nothing here covered until #567: a
+          # change to how liveness is decided on Windows shipped through a CI
+          # that never decided liveness on Windows. Everything else about that
+          # class is proved against a `tasklist` stub on a POSIX host, which
+          # shows what the code does when a probe says "not found" -- not that
+          # Git Bash says it, and not that a launch survives it.
+          #
+          # These two run with the real tasklist and the real MSYS pid space,
+          # and they assert the EFFECT rather than the premise: the TUI reaches
+          # its bridged --remote handoff, and a bridge is actually started.
+          # Reaching the handoff is not delivering a message -- they are
+          # separate failure points and each has its own test.
+          - leg: windows runtime (#567)
+            filter: "windows-native"
+            target: tests/test_codex_monitor.bats tests/test_codex_bridge_launcher.bats
+            sqlite: true
+          # The roster driver's staged input (#817). Same reasoning as the leg
+          # above, one layer down: the fix is for Windows, and two of the things
+          # it rests on -- an ordinary file descriptor arriving as Git Bash's
+          # stdin, and a temp file that cannot be unlinked while open -- behave
+          # differently there than on the hosts that were measured. The engine's
+          # own bats leg is ubuntu and macos only, so this selects the two tests
+          # that would notice and runs them on the platform in question.
+          # The codex hook wrapper (#1015). The defect is a Windows-only path -- a
+          # PowerShell one-liner that invokes Git Bash as a LOGIN shell, so the
+          # profile's output lands on the stdout codex parses -- and the fix
+          # moves the payload off that stdout. The bash half is bash's
+          # everywhere and is proved on the POSIX legs; the PowerShell half is
+          # asserted as a string there because nothing on those hosts can run
+          # it. This leg is the only place it is EXECUTED. Without it the fix
+          # ships to Windows having never run on Windows.
+          - leg: codex hook wrapper (#1015)
+            filter: "windows-wrapper"
+            target: tests/test_delivery.bats
+            sqlite: true
+          - leg: driver input (#817)
+            filter: "driver-input"
+            target: tests/test_remote_sync_driver_input.bats
+            # No sqlite3: these two drive a mock bash driver and never open a
+            # store. Installing it anyway made this leg red for an outage in a
+            # third-party package feed, on a run where its own tests never
+            # started -- a leg that fails for something it does not use reports
+            # on that thing, not on the code.
+            sqlite: false
+    defaults:
+      run:
+        # bats is bash; on Windows runners `shell: bash` is Git Bash, the same
+        # environment native Windows users run agmsg under.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Docs-only change — skipping suite
+        if: needs.changes.outputs.docs_only == 'true'
+        run: echo "Diff is documentation-only; skipping the Windows bats legs."
+
+      # Whether this leg runs: not on a docs-only diff, and when files are
+      # skipped for this diff (skill set or per-file selection), only when one
+      # of its target files is selected.
+      - name: Decide whether this leg runs
+        id: leg
+        env:
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          SKILL_ONLY: ${{ needs.changes.outputs.skill_only }}
+          BATS_SKIP: ${{ needs.changes.outputs.bats_skip }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          run=true
+          if [ "$DOCS_ONLY" = true ]; then
+            run=false
+          elif [ -n "$BATS_SKIP" ]; then
+            run=false
+            for t in $TARGET; do
+              case ",$BATS_SKIP," in *",$t,"*) ;; *) run=true ;; esac
+            done
+            [ "$run" = true ] || echo "None of $TARGET is selected for this diff; skipping this leg."
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      # NO PACKAGE FEED ON THESE LEGS AT ALL (#824).
+      #
+      # This used to be `choco install sqlite`. On 2026-08-15 the chocolatey
+      # community feed answered 503/504 for hours and every Windows leg went
+      # red for a reason that had nothing to do with the change under test —
+      # and worse, WHICH step went red depended on which phase of chocolatey's
+      # two-phase resolution happened to fail, so the same outage was not
+      # reproducible in place. Measured: `installed 0/1` exits non-zero and
+      # reddens the install; `installed 0/0` exits ZERO and the red lands three
+      # steps later on `Run tests`, reading as the diff's fault.
+      #
+      # #827 made that legible — retry, cache, and a presence check that is the
+      # only step allowed to be red about it. This removes the cause instead.
+      # The issue's own Directions ranked the retry last, "the cheapest change
+      # and the least durable", and it was right: on a cache miss the leg still
+      # needed the feed. `bats` is a required check on `main` with
+      # enforce_admins, so a red Windows leg now blocks every landing.
+      #
+      # What is gone is the FEED, not the third party: sqlite.org is still
+      # somebody else's host. What it is not is a package index — no resolver,
+      # no two-phase lookup, no per-request 503 that serves one concurrent job
+      # and refuses another. One pinned URL, and a hash that says the bytes are
+      # the ones this pin was measured against.
+      #
+      # Not measured: whether the GitHub Windows image already ships sqlite3.
+      # It does not appear in the Windows 2022 or 2025 image manifests, which
+      # is the published list rather than a `where sqlite3` on a live runner.
+      - name: Restore sqlite3 (cache)
+        if: steps.leg.outputs.run == 'true' && matrix.sqlite
+        id: sqlite-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\sqlite-tools
+          key: sqlite3-${{ runner.os }}-sqliteorg-${{ env.WINDOWS_SQLITE_VERSION }}
+
+      - name: Fetch sqlite3 from sqlite.org
+        if: steps.leg.outputs.run == 'true' && matrix.sqlite && steps.sqlite-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = "https://sqlite.org/$env:WINDOWS_SQLITE_YEAR/sqlite-tools-win-x64-$env:WINDOWS_SQLITE_BUILD.zip"
+          $zip = Join-Path $env:RUNNER_TEMP 'sqlite-tools.zip'
+          # Three attempts: one host having a bad second is still possible, it
+          # is just no longer a package index having a bad phase.
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+              break
+            } catch {
+              Write-Host "::warning::sqlite.org fetch failed on attempt $attempt"
+              Start-Sleep -Seconds (10 * $attempt)
+            }
+          }
+          if (-not (Test-Path $zip)) { exit 0 }   # the presence check below decides the colour
+          # THE HASH IS THE POINT. Without it this trades a feed that answers
+          # errors for a host that could answer anything, and the tests would
+          # run against whatever arrived.
+          $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $env:WINDOWS_SQLITE_SHA256) {
+            Write-Host "::error::sqlite-tools zip hash mismatch. expected $env:WINDOWS_SQLITE_SHA256, got $actual"
+            exit 1
+          }
+          Expand-Archive -Path $zip -DestinationPath 'C:\sqlite-tools' -Force
+
+      - name: Put sqlite3 on PATH (Git Bash form)
+        if: steps.leg.outputs.run == 'true' && matrix.sqlite
+        run: echo "/c/sqlite-tools" >> "$GITHUB_PATH"
+
+      # THE STEP THAT IS ALLOWED TO BE RED ABOUT THIS, kept from #827 and still
+      # the load-bearing part: whatever supplies sqlite3, the step that decides
+      # the leg's colour must be the one that says the dependency is missing,
+      # not the one that runs the tests.
+      - name: sqlite3 must be present, or this leg is about its download
+        if: steps.leg.outputs.run == 'true' && matrix.sqlite
+        run: |
+          if ! sqlite3 --version; then
+            echo "::error::sqlite3 is missing — the pinned sqlite.org download did not arrive. This leg reports on that, NOT on the change under test — see #824."
+            exit 1
+          fi
+
+      - name: Install bats
+        if: steps.leg.outputs.run == 'true'
+        run: |
+          npm config set prefix "$HOME/.npm-global"
+          npm install -g bats
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+
+      - name: Show tool versions
+        if: steps.leg.outputs.run == 'true'
+        run: |
+          bash --version | head -1
+          # Two changes here, pulling in opposite directions (#824).
+          #
+          # The `|| sqlite3.exe --version || echo "sqlite3 not found on PATH"`
+          # fallback is gone: it turned a missing binary into a success line, so
+          # nothing between a failed install and `Run tests` said anything was
+          # wrong. Absence is decided by the presence check above, which is
+          # allowed to be red about it.
+          #
+          # Without the fallback this line would fail on a leg that never
+          # installs sqlite3 — `driver input (#817)` carries `sqlite: false`
+          # precisely so a package feed cannot stop a leg driving a mock bash
+          # driver. Reporting a version it was never meant to have would
+          # re-create, one step lower, the coupling #822 removed.
+          # `matrix.sqlite` is a fixed value from the matrix above.
+          if [ "${{ matrix.sqlite }}" = "true" ]; then
+            sqlite3 --version
+          fi
+          bats --version
+
+      - name: Run tests
+        if: steps.leg.outputs.run == 'true'
+        run: |
+          # matrix.target may name multiple files (space-separated) — leave it
+          # unquoted so the shell word-splits it into separate bats path args.
+          # It's a fixed value from the matrix above, not external input.
+          if [ -n "${{ matrix.filter }}" ]; then
+            bats --print-output-on-failure --filter "${{ matrix.filter }}" ${{ matrix.target }}
+          else
+            bats --print-output-on-failure ${{ matrix.target }}
+          fi
+
+  # The desktop app (app/**) is Rust + TypeScript — the bats suite never
+  # reads it, and the full Tauri build only runs on app-v* release tags via
+  # app-release.yml. Without this job an app-only PR would merge with zero
+  # compile verification (the bats legs skip via the app/* allowlist above).
+  # cargo check + tsc --noEmit is a few minutes, not the full-bundle cost.
+  # Same always-report pattern as bats: the job always completes, and only
+  # the heavy steps are gated, so it can be promoted to a required check
+  # without ever leaving a PR stuck pending. Every push runs it (the gate is
+  # scoped to pull_request by event name), main and integration alike.
+  # Fail-open mirrors bats too: steps skip only on an EXPLICIT
+  # app_changed=false — if the changes job breaks and its output is empty,
+  # the typecheck runs rather than green-washing a possibly-app diff.
+  app-check:
+    name: app typecheck
+    needs: changes
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    # macOS: Tauri's crates (wry etc.) compile against system frameworks that
+    # are already on the runner — ubuntu would need the webkit2gtk/gtk dev
+    # stack installed first. Also matches the release build environment.
+    # Skipped (app_changed=false): report from ubuntu, not a macOS runner.
+    runs-on: ${{ needs.changes.outputs.app_changed == 'false' && 'ubuntu-latest' || 'macos-latest' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No app changes — skipping typecheck
+        if: needs.changes.outputs.app_changed == 'false'
+        run: echo "Diff does not touch app/ — reporting green without running the typecheck."
+
+      - uses: pnpm/action-setup@v4
+        if: needs.changes.outputs.app_changed != 'false'
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.app_changed != 'false'
+        with:
+          node-version: 22
+          check-latest: true
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.changes.outputs.app_changed != 'false'
+
+      - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.app_changed != 'false'
+        with:
+          workspaces: app/src-tauri
+
+      - name: Install frontend deps
+        if: needs.changes.outputs.app_changed != 'false'
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        if: needs.changes.outputs.app_changed != 'false'
+        run: pnpm exec tsc --noEmit
+
+      - name: Frontend tests
+        if: needs.changes.outputs.app_changed != 'false'
+        run: pnpm test
+
+      - name: Bundle pinned agmsg-core
+        if: needs.changes.outputs.app_changed != 'false'
+        run: scripts/bundle-core.sh
+
+      - name: Rust check
+        if: needs.changes.outputs.app_changed != 'false'
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+
+      - name: Rust tests
+        if: needs.changes.outputs.app_changed != 'false'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  # PostgreSQL-backed contract tests for the independent reference server and
+  # Stage-1 clients. Like app-check, this always reports and skips heavy work
+  # only when the diff provably touches neither side of that boundary.
+  server-check:
+    name: remote server
+    needs: changes
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: agmsg_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agmsg_test"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No server or sync changes — skipping checks
+        if: needs.changes.outputs.server_changed == 'false' && needs.changes.outputs.sync_changed == 'false'
+        run: echo "Diff does not touch server/ or the Stage-1 client — reporting green without running remote integration checks."
+
+      - uses: actions/setup-node@v4
+        if: needs.changes.outputs.server_changed != 'false' || needs.changes.outputs.sync_changed != 'false'
+        with:
+          node-version: 22
+          check-latest: true
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        if: needs.changes.outputs.server_changed != 'false' || needs.changes.outputs.sync_changed != 'false'
+        run: npm ci
+
+      - name: Typecheck
+        if: needs.changes.outputs.server_changed != 'false' || needs.changes.outputs.sync_changed != 'false'
+        run: npm run typecheck
+
+      - name: PostgreSQL integration tests
+        if: needs.changes.outputs.server_changed != 'false' || needs.changes.outputs.sync_changed != 'false'
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/agmsg_test
+        run: npm test
+
+      - name: Build
+        if: needs.changes.outputs.server_changed != 'false' || needs.changes.outputs.sync_changed != 'false'
+        run: npm run build
+
+      - name: Compiled start smoke test
+        if: needs.changes.outputs.server_changed != 'false' || needs.changes.outputs.sync_changed != 'false'
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/agmsg_test
+          LOG_LEVEL: silent
+        run: |
+          npm start > "$RUNNER_TEMP/agmsg-server.log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for _attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8787/v1/health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/agmsg-server.log"
+          exit 1
+
+      - name: Docker image and health smoke test
+        if: needs.changes.outputs.server_changed != 'false' || needs.changes.outputs.sync_changed != 'false'
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/agmsg_test
+          CONTAINER_NAME: agmsg-reference-ci-${{ github.run_id }}
+        run: |
+          docker build -t agmsg-reference-server:ci .
+          docker run --detach --name "$CONTAINER_NAME" --network host \
+            --env DATABASE_URL \
+            --env HOST=127.0.0.1 --env PORT=8788 --env LOG_LEVEL=silent \
+            agmsg-reference-server:ci
+          cleanup() {
+            docker rm --force "$CONTAINER_NAME" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          healthy=false
+          for _attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8788/v1/health >/dev/null; then
+              healthy=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$healthy" != true ]; then
+            docker logs "$CONTAINER_NAME"
+            exit 1
+          fi
+          # A container really registering a team and serving a read, through the
+          # current protocol: the client mints the team_id and posts it to
+          # /v1/connect, and the data plane takes the team from its header. No
+          # token is exchanged and no credential is presented, because none
+          # exists to present.
+          docker exec "$CONTAINER_NAME" node --input-type=module -e '
+            const endpoint = "http://127.0.0.1:8788";
+            const team = "018f3f7e-0000-7000-8000-000000000901";
+            const common = {"Agmsg-Protocol-Version": "1"};
+            const connected = await fetch(`${endpoint}/v1/connect`, {
+              method: "POST",
+              headers: {...common, "Content-Type": "application/json"},
+              body: JSON.stringify({
+                team_id: team,
+                team_name: "ci-docker-onboarding",
+                members: [],
+              }),
+            });
+            if (connected.status !== 200) {
+              console.error("connect:", connected.status, await connected.text());
+              process.exit(1);
+            }
+            const members = await fetch(`${endpoint}/v1/members`, {
+              headers: {...common, "Agmsg-Team-ID": team},
+            });
+            if (members.status !== 200) {
+              console.error("members:", members.status, await members.text());
+              process.exit(1);
+            }
+          '
+
+  # Windows leg for the app: the command layer's bash resolution and path
+  # conversion are all behind cfg(windows) and had never run in CI — the very
+  # 0.1.1→0.1.3 regressions (WSL bash.exe, backslash argv). This runs cargo test
+  # on windows-latest so those paths are actually exercised. Same fail-open
+  # convention as app-check: run unless the diff provably doesn't touch app/.
+  app-test-windows:
+    name: app test (windows-latest)
+    needs: changes
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
+    # Skipped (app_changed=false): report from ubuntu, not a Windows runner.
+    runs-on: ${{ needs.changes.outputs.app_changed == 'false' && 'ubuntu-latest' || 'windows-latest' }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No app changes — skipping app tests
+        if: needs.changes.outputs.app_changed == 'false'
+        run: echo "Diff does not touch app/ — reporting green without running the app tests."
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.changes.outputs.app_changed != 'false'
+
+      - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.app_changed != 'false'
+        with:
+          workspaces: app/src-tauri
+
+      - name: Bundle pinned agmsg-core
+        if: needs.changes.outputs.app_changed != 'false'
+        run: scripts/bundle-core.sh
+        shell: bash
+
+      - name: Rust tests
+        if: needs.changes.outputs.app_changed != 'false'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  # Internal team names must not reach what we publish. This runs on EVERY diff,
+  # with no docs-only skip: the docs tree is exactly where prose names people,
+  # and a check that skips the files most likely to carry the problem is
+  # decoration. It costs one node process over `git ls-files`.
+  #
+  # SHAPE ONLY, AND THAT IS A DECISION, NOT AN ACCIDENT.
+  #
+  # Seat names have a shape (<base>-cc<n> / <base>-co<n>), so a pattern catches
+  # the whole class -- including seats nobody has created yet -- while putting
+  # no name into this repository. That half runs here.
+  #
+  # Names with no shape (a person's handle, a project nickname) are NOT checked
+  # by CI. Checking them needs the list of them, and the only way to give CI
+  # that list is to hand it to GitHub as a secret -- publishing, to a third
+  # party, the names the rule exists to keep unpublished. So that half runs
+  # before push, from a private checkout that holds the list, and never here.
+  #
+  # A green here therefore means "no seat-shaped name", not "no internal name".
+  # The script prints that in a banner rather than letting the distinction live
+  # only in this comment. `none` is passed explicitly for the same reason: an
+  # UNSET list is exit 2, so a run that checks half of what it claims can only
+  # happen because someone wrote it down, never because a variable was missing.
+  enforced-assertions:
+    name: enforceable assertions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Always runs and always reports, like every other job here: a job that
+    # skips on some diffs is a required context that can sit pending forever
+    # (see the paths-ignore note at the top of this file). It reads only
+    # `tests/*.bats`, so it is cheap enough to run unconditionally rather than
+    # to gate.
+    steps:
+      - uses: actions/checkout@v4
+
+      # No bats, no bash 3.2, no runners: this is a static read of the test
+      # sources. The BEHAVIOUR it encodes was measured on both shells (#670);
+      # what runs here is the count.
+      - name: No new assertion that cannot fail
+        run: .github/scripts/check-enforced-assertions.sh
+
+  errexit-status-reads:
+    name: errexit status reads
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Unconditional for the same reason as `enforced-assertions` above: a job
+    # that skips on some diffs is a required context that can sit pending. It
+    # is a static read of `scripts/**/*.sh`.
+    steps:
+      - uses: actions/checkout@v4
+
+      # Ubuntu's bash is 5.x, and one of the three shapes this looks for is
+      # fatal ONLY on bash 3.2 (macOS /bin/bash). That is why the check is
+      # static: running it under one interpreter would miss the shape that
+      # kills the other. The behaviour was measured on both (see the header);
+      # what runs here is the count.
+      - name: No status read that errexit already decided
+        run: .github/scripts/check-errexit-status-reads.sh
+
+  unguarded-env-reads:
+    name: unguarded env reads
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Unconditional, like its two siblings above: a job that skips on some
+    # diffs is a required context that can sit pending. It is a static read of
+    # `scripts/**/*.sh`.
+    steps:
+      - uses: actions/checkout@v4
+
+      # The suite cannot do this one. Every entry point that reaches those
+      # files runs `set -euo pipefail`; tests/test_helper.bash sets no shell
+      # options, so a read that is only fatal under `-u` never fires in a test.
+      # Measured (#1129): with `set -u` forced into the helper, all 102 suites
+      # produced 8 reds and none was a defect in scripts/ -- and the suite was
+      # 129/129 green on the tree that still held the one confirmed defect of
+      # this class (#1126).
+      - name: No unguarded environment read
+        run: .github/scripts/check-unguarded-env-reads.sh
+
+  private-names:
+    name: internal names
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          check-latest: true
+
+      # `none` is written out here on purpose: it is the difference between
+      # "we check the shapes" and "nobody configured anything".
+      - name: Check the shapes we publish (unshaped names are checked before push)
+        run: AGMSG_PRIVATE_NAMES=none node scripts/check-private-names.mjs
+
+  # A red daily full run opens an issue, or comments on the open one, so it
+  # is seen without anyone watching the Actions tab. Pull request and push
+  # runs report on themselves as before.
+  notify-daily-red:
+    name: daily full run result
+    needs: [changes, bats-shard, bats, age-v1-contract, storage-jsonl, bats-windows, app-check, server-check, app-test-windows, enforced-assertions, errexit-status-reads, unguarded-env-reads, private-names]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the daily-failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Daily full CI run failed"
+          body="The daily full run on main failed: $RUN_URL (commit $GITHUB_SHA). Find the pull request that caused it and fix it there; close this issue when the daily run is green again."
+          num="$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" -R "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
